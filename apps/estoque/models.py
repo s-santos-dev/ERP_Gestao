@@ -7,7 +7,14 @@ from django.db import models
 from apps.core.models import AuditavelMixin, BaseModel, TenantManager
 
 
-def _validar_escala_decimal(valor: Decimal, campo: str, max_casas: int) -> None:
+def _validar_escala_decimal(
+    valor: Decimal, campo: str, max_casas: int, max_digits: int = 14
+) -> None:
+    teto_exclusivo = Decimal(10) ** (max_digits - max_casas)
+    if valor >= teto_exclusivo:
+        raise ValidationError(
+            f'O campo "{campo}" excede o limite de {max_digits} dígitos.'
+        )
     expoente = valor.normalize().as_tuple().exponent
     if isinstance(expoente, int) and expoente < -max_casas:
         raise ValidationError(
@@ -102,7 +109,7 @@ class SaldoEstoque(BaseModel, AuditavelMixin):
                 )
             if valor is None or valor < Decimal('0'):
                 raise ValidationError(f'O campo "{campo}" não pode ser negativo.')
-            _validar_escala_decimal(valor, campo, max_casas)
+            _validar_escala_decimal(valor, campo, max_casas, max_digits=14)
         _validar_usuarios_da_empresa(self)
 
     def clean(self):
@@ -203,7 +210,7 @@ class MovimentacaoEstoque(BaseModel, AuditavelMixin):
             raise ValidationError('Quantidade deve usar Decimal, nunca float.')
         if self.quantidade is None or self.quantidade <= Decimal('0'):
             raise ValidationError('Quantidade deve ser maior que zero.')
-        _validar_escala_decimal(self.quantidade, 'quantidade', 3)
+        _validar_escala_decimal(self.quantidade, 'quantidade', 3, max_digits=14)
 
         if self.custo_unitario is not None:
             if isinstance(self.custo_unitario, float) or isinstance(
@@ -212,7 +219,7 @@ class MovimentacaoEstoque(BaseModel, AuditavelMixin):
                 raise ValidationError('Custo unitário deve usar Decimal, nunca float.')
             if self.custo_unitario < Decimal('0'):
                 raise ValidationError('Custo unitário não pode ser negativo.')
-            _validar_escala_decimal(self.custo_unitario, 'custo_unitario', 4)
+            _validar_escala_decimal(self.custo_unitario, 'custo_unitario', 4, max_digits=14)
 
         if self.tipo == self.TIPO_ENTRADA and self.custo_unitario is None:
             raise ValidationError('Custo unitário é obrigatório em entradas.')

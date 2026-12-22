@@ -706,3 +706,125 @@ def test_primeira_entrada_concorrente_trata_colisao_unique_constraint(
     assert saldo.custo_medio == Decimal('15.0000')
     assert SaldoEstoque.objects.para_empresa(empresa_a).count() == 1
     assert MovimentacaoEstoque.objects.para_empresa(empresa_a).count() == 2
+
+
+@pytest.mark.django_db
+def test_teto_decimal_max_digits_e_notacao_cientifica(ambiente_estoque):
+    empresa_a, _, usuario_a, _, produto_a, _ = ambiente_estoque
+    produto_teto_custo = produto_criar(
+        empresa=empresa_a,
+        codigo='TETO-CUSTO',
+        nome='Produto Teto Custo',
+        preco_venda='10.00',
+        usuario=usuario_a,
+    )
+
+    for qtd_invalida in ('123456789012.000', '100000000000.000', '1E+20', '1E+28'):
+        with pytest.raises(ValidationError, match='14 dígitos'):
+            movimentacao_registrar(
+                empresa=empresa_a,
+                produto=produto_a,
+                tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+                quantidade=qtd_invalida,
+                custo_unitario='1.00',
+                usuario=usuario_a,
+            )
+
+    for custo_invalido in ('10000000000.0000', '1E+15', '1E+28'):
+        with pytest.raises(ValidationError, match='14 dígitos'):
+            movimentacao_registrar(
+                empresa=empresa_a,
+                produto=produto_a,
+                tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+                quantidade='1',
+                custo_unitario=custo_invalido,
+                usuario=usuario_a,
+            )
+
+    assert not MovimentacaoEstoque.objects.para_empresa(empresa_a).exists()
+
+    # Valores exatamente no teto devem ser aceitos
+    mov_qtd = movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+        quantidade='99999999999.999',
+        custo_unitario='0.01',
+        usuario=usuario_a,
+    )
+    assert mov_qtd.quantidade == Decimal('99999999999.999')
+
+    mov_custo = movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_teto_custo,
+        tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+        quantidade='1',
+        custo_unitario='9999999999.9999',
+        usuario=usuario_a,
+    )
+    assert mov_custo.custo_unitario == Decimal('9999999999.9999')
+
+
+@pytest.mark.django_db
+def test_produto_inativo_rejeitado_por_padrao_e_permitido_apenas_em_estorno_referenciado(
+    ambiente_estoque,
+):
+    empresa_a, _, usuario_a, _, produto_a, _ = ambiente_estoque
+    produto_a.ativo = False
+    produto_a.save(update_fields=['ativo'])
+
+    for tipo in (
+        MovimentacaoEstoque.TIPO_ENTRADA,
+        MovimentacaoEstoque.TIPO_SAIDA,
+        MovimentacaoEstoque.TIPO_AJUSTE_POSITIVO,
+    ):
+        with pytest.raises(ValidationError, match='produto inativo'):
+            movimentacao_registrar(
+                empresa=empresa_a,
+                produto=produto_a,
+                tipo=tipo,
+                quantidade='1',
+                custo_unitario='5.00',
+                motivo='Teste inativo',
+                referencia='PV-TESTE',
+                usuario=usuario_a,
+            )
+
+    # Mesmo com a flag, sem referencia ou fora de AJUSTE_POSITIVO continua bloqueado
+    with pytest.raises(ValidationError, match='produto inativo'):
+        movimentacao_registrar(
+            empresa=empresa_a,
+            produto=produto_a,
+            tipo=MovimentacaoEstoque.TIPO_AJUSTE_POSITIVO,
+            quantidade='1',
+            custo_unitario='5.00',
+            motivo='Sem referencia',
+            referencia='',
+            usuario=usuario_a,
+            permitir_produto_inativo=True,
+        )
+    with pytest.raises(ValidationError, match='produto inativo'):
+        movimentacao_registrar(
+            empresa=empresa_a,
+            produto=produto_a,
+            tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+            quantidade='1',
+            custo_unitario='5.00',
+            referencia='PV-TESTE',
+            usuario=usuario_a,
+            permitir_produto_inativo=True,
+        )
+
+    mov = movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_AJUSTE_POSITIVO,
+        quantidade='2',
+        custo_unitario='5.00',
+        motivo='Estorno de venda',
+        referencia='PV-00000000-0000-4000-8000-000000000001',
+        usuario=usuario_a,
+        permitir_produto_inativo=True,
+    )
+    assert mov.tipo == MovimentacaoEstoque.TIPO_AJUSTE_POSITIVO
+    assert mov.quantidade == Decimal('2.000')

@@ -22,7 +22,12 @@ QUANTUM_DINHEIRO = Decimal('0.01')
 
 
 def _validar_decimal_campo(
-    valor, campo: str, max_casas: int, *, permitir_zero: bool = True
+    valor,
+    campo: str,
+    max_casas: int,
+    *,
+    permitir_zero: bool = True,
+    max_digits: int = 12,
 ) -> None:
     if isinstance(valor, (float, bool)) or not isinstance(valor, Decimal):
         raise ValidationError(
@@ -34,6 +39,11 @@ def _validar_decimal_campo(
         raise ValidationError(f'O campo "{campo}" não pode ser negativo.')
     if not permitir_zero and valor <= Decimal('0'):
         raise ValidationError(f'O campo "{campo}" deve ser maior que zero.')
+    teto_exclusivo = Decimal(10) ** (max_digits - max_casas)
+    if valor >= teto_exclusivo:
+        raise ValidationError(
+            f'O campo "{campo}" excede o limite de {max_digits} dígitos.'
+        )
     expoente = valor.normalize().as_tuple().exponent
     if isinstance(expoente, int) and expoente < -max_casas:
         raise ValidationError(
@@ -133,7 +143,13 @@ class PedidoVenda(BaseModel, AuditavelMixin):
 
     @property
     def codigo(self) -> str:
+        """Identificador curto apenas para exibição (não usar como chave de busca)."""
         return f'PV-{str(self.id)[:8].upper()}'
+
+    @property
+    def referencia_unica(self) -> str:
+        """Chave única baseada no UUID completo para integração com estoque e financeiro."""
+        return f'PV-{self.id}'
 
     def __str__(self):
         return f'{self.codigo} - {self.cliente}'
@@ -254,14 +270,21 @@ class ItemPedidoVenda(BaseModel, AuditavelMixin):
             raise ValidationError('O pedido não pertence à empresa informada.')
         if self.produto.empresa_id != self.empresa_id:
             raise ValidationError('O produto não pertence à empresa informada.')
-        _validar_decimal_campo(self.quantidade, 'quantidade', 3, permitir_zero=False)
-        _validar_decimal_campo(self.preco_unitario, 'preco_unitario', 2, permitir_zero=True)
-        _validar_decimal_campo(self.desconto, 'desconto', 2, permitir_zero=True)
+        _validar_decimal_campo(
+            self.quantidade, 'quantidade', 3, permitir_zero=False, max_digits=14
+        )
+        _validar_decimal_campo(
+            self.preco_unitario, 'preco_unitario', 2, permitir_zero=True, max_digits=12
+        )
+        _validar_decimal_campo(
+            self.desconto, 'desconto', 2, permitir_zero=True, max_digits=12
+        )
         _validar_usuarios_da_empresa(self)
 
-        bruto = (self.quantidade * self.preco_unitario).quantize(
-            QUANTUM_DINHEIRO, rounding=ROUND_HALF_UP
-        )
+        bruto = self.quantidade * self.preco_unitario
+        if bruto >= Decimal(10) ** 10:
+            raise ValidationError('Subtotal do item excede o limite de 12 dígitos.')
+        bruto = bruto.quantize(QUANTUM_DINHEIRO, rounding=ROUND_HALF_UP)
         if self.desconto > bruto:
             raise ValidationError('Desconto do item não pode exceder o valor bruto.')
         self.subtotal = (bruto - self.desconto).quantize(

@@ -38,7 +38,12 @@ def _validar_empresa_e_usuario(empresa, usuario) -> None:
 
 
 def _para_decimal(
-    valor, campo: str, *, permitir_zero: bool = True, max_casas: int = 2
+    valor,
+    campo: str,
+    *,
+    permitir_zero: bool = True,
+    max_casas: int = 2,
+    max_digits: int = 12,
 ) -> Decimal:
     if isinstance(valor, bool) or isinstance(valor, float):
         raise ValidationError(
@@ -75,12 +80,23 @@ def _para_decimal(
     if not permitir_zero and resultado <= Decimal('0'):
         raise ValidationError(f'O campo "{campo}" deve ser maior que zero.')
 
+    teto_exclusivo = Decimal(10) ** (max_digits - max_casas)
+    if resultado >= teto_exclusivo:
+        raise ValidationError(
+            f'O campo "{campo}" excede o limite de {max_digits} dígitos.'
+        )
+
     expoente = resultado.normalize().as_tuple().exponent
     if isinstance(expoente, int) and expoente < -max_casas:
         raise ValidationError(
             f'O campo "{campo}" aceita no máximo {max_casas} casas decimais.'
         )
-    return resultado.quantize(Decimal(10) ** -max_casas)
+    try:
+        return resultado.quantize(Decimal(10) ** -max_casas)
+    except InvalidOperation as exc:
+        raise ValidationError(
+            f'Valor decimal fora do limite para "{campo}": "{valor}".'
+        ) from exc
 
 
 def _obter_pedido_travado(empresa, pedido_id) -> PedidoVenda:
@@ -96,10 +112,10 @@ def _obter_pedido_travado(empresa, pedido_id) -> PedidoVenda:
 
 
 def _recalcular_total(pedido: PedidoVenda, usuario=None) -> Decimal:
-    soma_itens = sum(
-        (item.subtotal for item in pedido.itens.filter(ativo=True)),
-        ZERO,
-    ).quantize(QUANTUM_DINHEIRO, rounding=ROUND_HALF_UP)
+    soma_itens = sum((item.subtotal for item in pedido.itens.filter(ativo=True)), ZERO)
+    if soma_itens >= Decimal(10) ** 10:
+        raise ValidationError('Valor total do pedido excede o limite de 12 dígitos.')
+    soma_itens = soma_itens.quantize(QUANTUM_DINHEIRO, rounding=ROUND_HALF_UP)
     total = max(ZERO, (soma_itens - pedido.desconto).quantize(QUANTUM_DINHEIRO, rounding=ROUND_HALF_UP))
     pedido.valor_total = total
     if usuario is not None:
@@ -182,10 +198,16 @@ def item_adicionar(
     if not produto.ativo:
         raise ValidationError('Não é possível adicionar produto inativo ao pedido.')
 
-    qtd = _para_decimal(quantidade, 'quantidade', permitir_zero=False, max_casas=3)
+    qtd = _para_decimal(
+        quantidade, 'quantidade', permitir_zero=False, max_casas=3, max_digits=14
+    )
     preco_bruto = produto.preco_venda if preco_unitario is None else preco_unitario
-    preco = _para_decimal(preco_bruto, 'preco_unitario', permitir_zero=True, max_casas=2)
-    desc = _para_decimal(desconto, 'desconto', permitir_zero=True, max_casas=2)
+    preco = _para_decimal(
+        preco_bruto, 'preco_unitario', permitir_zero=True, max_casas=2, max_digits=12
+    )
+    desc = _para_decimal(
+        desconto, 'desconto', permitir_zero=True, max_casas=2, max_digits=12
+    )
 
     with transaction.atomic():
         pedido = _obter_pedido_travado(empresa, pedido_id)
@@ -269,9 +291,12 @@ def pedido_confirmar(
         if not itens:
             raise ValidationError('Adicione ao menos um item antes de confirmar o pedido.')
 
-        soma_itens = sum((item.subtotal for item in itens), ZERO).quantize(
-            QUANTUM_DINHEIRO, rounding=ROUND_HALF_UP
-        )
+        soma_itens = sum((item.subtotal for item in itens), ZERO)
+        if soma_itens >= Decimal(10) ** 10:
+            raise ValidationError(
+                'O valor total do pedido excede o limite de 12 dígitos.'
+            )
+        soma_itens = soma_itens.quantize(QUANTUM_DINHEIRO, rounding=ROUND_HALF_UP)
         if pedido.desconto > soma_itens:
             raise ValidationError(
                 'O desconto total não pode ser maior que a soma dos itens.'
@@ -295,6 +320,7 @@ def pedido_confirmar(
             )
 
         codigo = pedido.codigo
+        ref_unica = pedido.referencia_unica
         for item in itens:
             movimentacao_registrar(
                 empresa=empresa,
@@ -302,7 +328,7 @@ def pedido_confirmar(
                 tipo=MovimentacaoEstoque.TIPO_SAIDA,
                 quantidade=item.quantidade,
                 motivo=f'Venda {codigo}',
-                referencia=codigo,
+                referencia=ref_unica,
                 usuario=usuario,
             )
 
@@ -317,7 +343,7 @@ def pedido_confirmar(
             data_emissao=pedido.data_pedido,
             data_vencimento=vencimento,
             cliente=pedido.cliente,
-            documento=codigo,
+            documento=ref_unica,
             observacoes=pedido.observacoes,
         )
 
@@ -350,6 +376,7 @@ def pedido_cancelar(
 
         if pedido.status == PedidoVenda.STATUS_CONFIRMADO:
             codigo = pedido.codigo
+            ref_unica = pedido.referencia_unica
             motivo_estorno = (
                 f'Estorno cancelamento {codigo}: {motivo_limpo}'
                 if motivo_limpo
@@ -357,12 +384,22 @@ def pedido_cancelar(
             )
 
             if pedido.lancamento_receber_id is not None:
-                lancamento_cancelar(
-                    empresa=empresa,
-                    lancamento_id=pedido.lancamento_receber_id,
-                    motivo=motivo_estorno,
-                    usuario=usuario,
+                lancamento = (
+                    Lancamento.objects.para_empresa(empresa)
+                    .select_for_update()
+                    .filter(pk=pedido.lancamento_receber_id, ativo=True)
+                    .first()
                 )
+                if lancamento is None:
+                    raise ValidationError('Lançamento financeiro vinculado não encontrado.')
+                # Se já foi cancelado manualmente no financeiro, trata etapa como cumprida.
+                if lancamento.status != Lancamento.STATUS_CANCELADA:
+                    lancamento_cancelar(
+                        empresa=empresa,
+                        lancamento_id=lancamento.pk,
+                        motivo=motivo_estorno,
+                        usuario=usuario,
+                    )
 
             itens = list(
                 pedido.itens.filter(ativo=True)
@@ -376,7 +413,7 @@ def pedido_cancelar(
                         produto_id=item.produto_id,
                         tipo=MovimentacaoEstoque.TIPO_SAIDA,
                     )
-                    .filter(referencia=codigo)
+                    .filter(referencia=ref_unica)
                     .first()
                 )
                 custo_estorno = (
@@ -393,8 +430,9 @@ def pedido_cancelar(
                     quantidade=item.quantidade,
                     custo_unitario=custo_estorno,
                     motivo=motivo_estorno,
-                    referencia=codigo,
+                    referencia=ref_unica,
                     usuario=usuario,
+                    permitir_produto_inativo=True,
                 )
 
         pedido.status = PedidoVenda.STATUS_CANCELADO

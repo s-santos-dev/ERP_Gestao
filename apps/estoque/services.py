@@ -16,7 +16,12 @@ TIPOS_VALIDOS = {codigo for codigo, _ in MovimentacaoEstoque.TIPO_CHOICES}
 
 
 def _para_decimal(
-    valor, campo: str, *, permitir_zero: bool = True, max_casas: int | None = None
+    valor,
+    campo: str,
+    *,
+    permitir_zero: bool = True,
+    max_casas: int | None = None,
+    max_digits: int | None = None,
 ) -> Decimal:
     if isinstance(valor, bool) or isinstance(valor, float):
         raise ValidationError(
@@ -53,13 +58,26 @@ def _para_decimal(
     if not permitir_zero and resultado <= Decimal('0'):
         raise ValidationError(f'O campo "{campo}" deve ser maior que zero.')
 
+    if max_digits is not None:
+        casas = max_casas or 0
+        teto_exclusivo = Decimal(10) ** (max_digits - casas)
+        if resultado >= teto_exclusivo:
+            raise ValidationError(
+                f'O campo "{campo}" excede o limite de {max_digits} dígitos.'
+            )
+
     if max_casas is not None:
         expoente = resultado.normalize().as_tuple().exponent
         if isinstance(expoente, int) and expoente < -max_casas:
             raise ValidationError(
                 f'O campo "{campo}" aceita no máximo {max_casas} casas decimais.'
             )
-        resultado = resultado.quantize(Decimal(10) ** -max_casas)
+        try:
+            resultado = resultado.quantize(Decimal(10) ** -max_casas)
+        except InvalidOperation as exc:
+            raise ValidationError(
+                f'Valor decimal fora do limite para "{campo}": "{valor}".'
+            ) from exc
 
     return resultado
 
@@ -118,15 +136,19 @@ def movimentacao_registrar(
     motivo: str = '',
     referencia: str = '',
     usuario=None,
+    permitir_produto_inativo: bool = False,
 ) -> MovimentacaoEstoque:
     """
     Registra uma movimentação e atualiza saldo/custo médio atomicamente.
 
     Regras de contrato:
-    - Escala decimal exata: quantidade (máx. 3 casas) e custo_unitario (máx. 4 casas).
+    - Escala e teto decimal exatos: quantidade (14 dígitos, máx. 3 casas) e
+      custo_unitario (14 dígitos, máx. 4 casas).
     - Usuario (quando informado) deve pertencer à mesma empresa.
     - Saldo inativo (ativo=False) é reativado (ativo=True) ao receber movimentação válida,
       para que estoque movimentado nunca fique invisível nas listagens.
+    - Produto inativo é rejeitado, exceto em estorno referenciado (AJUSTE_POSITIVO
+      com referencia preenchida e permitir_produto_inativo=True).
     - SAIDA e AJUSTE_NEGATIVO ignoram custo_unitario informado e gravam sempre o custo médio vigente (CMV).
     - AJUSTE_POSITIVO com saldo e custo médio zerados exige custo_unitario > 0.
     """
@@ -136,8 +158,6 @@ def movimentacao_registrar(
         raise ValidationError('Produto é obrigatório.')
     if produto.empresa_id != empresa.id:
         raise ValidationError('O produto não pertence à empresa informada.')
-    if not produto.ativo:
-        raise ValidationError('Não é possível movimentar um produto inativo.')
     if usuario is not None and getattr(usuario, 'empresa_id', None) != empresa.id:
         raise ValidationError('O usuário informado não pertence à empresa informada.')
 
@@ -145,9 +165,18 @@ def movimentacao_registrar(
     if tipo_limpo not in TIPOS_VALIDOS:
         raise ValidationError(f'Tipo de movimentação inválido: "{tipo}".')
 
-    qtd = _para_decimal(quantidade, 'quantidade', permitir_zero=False, max_casas=3)
-    motivo_limpo = (motivo or '').strip()
     referencia_limpa = (referencia or '').strip()
+    if not produto.ativo and not (
+        permitir_produto_inativo is True
+        and tipo_limpo == MovimentacaoEstoque.TIPO_AJUSTE_POSITIVO
+        and bool(referencia_limpa)
+    ):
+        raise ValidationError('Não é possível movimentar um produto inativo.')
+
+    qtd = _para_decimal(
+        quantidade, 'quantidade', permitir_zero=False, max_casas=3, max_digits=14
+    )
+    motivo_limpo = (motivo or '').strip()
 
     if tipo_limpo in MovimentacaoEstoque.TIPOS_AJUSTE and not motivo_limpo:
         raise ValidationError('Motivo é obrigatório em ajustes de estoque.')
@@ -157,7 +186,11 @@ def movimentacao_registrar(
         isinstance(custo_unitario, str) and not custo_unitario.strip()
     ):
         custo_dec = _para_decimal(
-            custo_unitario, 'custo_unitario', permitir_zero=True, max_casas=4
+            custo_unitario,
+            'custo_unitario',
+            permitir_zero=True,
+            max_casas=4,
+            max_digits=14,
         )
 
     if tipo_limpo == MovimentacaoEstoque.TIPO_ENTRADA and custo_dec is None:
@@ -197,9 +230,14 @@ def movimentacao_registrar(
                 qtd,
                 custo_dec,
             )
-            saldo.quantidade_atual = (saldo.quantidade_atual + qtd).quantize(
+            nova_qtd = (saldo.quantidade_atual + qtd).quantize(
                 QUANTUM_QTD, rounding=ROUND_HALF_UP
             )
+            if nova_qtd >= Decimal(10) ** 11:
+                raise ValidationError(
+                    'O saldo resultante excede o limite de 14 dígitos.'
+                )
+            saldo.quantidade_atual = nova_qtd
             saldo.custo_medio = novo_custo_medio
             saldo.ativo = True
             saldo.atualizado_por = usuario
@@ -247,9 +285,14 @@ def movimentacao_registrar(
                 custo_mov = custo_dec
             else:
                 custo_mov = saldo.custo_medio
-            saldo.quantidade_atual = (saldo.quantidade_atual + qtd).quantize(
+            nova_qtd = (saldo.quantidade_atual + qtd).quantize(
                 QUANTUM_QTD, rounding=ROUND_HALF_UP
             )
+            if nova_qtd >= Decimal(10) ** 11:
+                raise ValidationError(
+                    'O saldo resultante excede o limite de 14 dígitos.'
+                )
+            saldo.quantidade_atual = nova_qtd
             saldo.ativo = True
             saldo.atualizado_por = usuario
             saldo.save()

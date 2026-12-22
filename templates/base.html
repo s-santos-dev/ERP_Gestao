@@ -41,11 +41,29 @@
                 <a href="{% url 'empresas:lista' %}" class="text-white text-decoration-none py-2 px-2 rounded-1">
                     <i class="bi bi-building me-2"></i> Empresas
                 </a>
+                {% if user.empresa and user.empresa.modulo_vendas %}
+                    {% if user.is_superuser or user.pode_vender %}
+                    <a href="{% url 'cadastros:cliente_lista' %}" class="text-white text-decoration-none py-2 px-2 rounded-1">
+                        <i class="bi bi-person-lines-fill me-2"></i> Clientes
+                    </a>
+                    {% endif %}
+                {% endif %}
+                {% if user.empresa and user.empresa.modulo_compras %}
+                    {% if user.is_superuser or user.pode_comprar %}
+                    <a href="{% url 'cadastros:fornecedor_lista' %}" class="text-white text-decoration-none py-2 px-2 rounded-1">
+                        <i class="bi bi-truck me-2"></i> Fornecedores
+                    </a>
+                    {% endif %}
+                {% endif %}
+                {% if user.empresa and user.empresa.modulo_estoque %}
+                    {% if user.is_superuser or user.pode_gerenciar_estoque %}
+                    <a href="{% url 'cadastros:produto_lista' %}" class="text-white text-decoration-none py-2 px-2 rounded-1">
+                        <i class="bi bi-box-seam me-2"></i> Produtos
+                    </a>
+                    {% endif %}
+                {% endif %}
                 <a href="#" class="text-white text-decoration-none py-2 px-2 rounded-1">
                     <i class="bi bi-people me-2"></i> Usuários
-                </a>
-                <a href="#" class="text-white text-decoration-none py-2 px-2 rounded-1">
-                    <i class="bi bi-box-seam me-2"></i> Estoque
                 </a>
                 <a href="#" class="text-white text-decoration-none py-2 px-2 rounded-1">
                     <i class="bi bi-cash-stack me-2"></i> Financeiro

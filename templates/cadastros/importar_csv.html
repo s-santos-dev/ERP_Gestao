@@ -1,0 +1,68 @@
+{% extends 'base.html' %}
+{% load crispy_forms_tags %}
+
+{% block title %}{{ titulo }} - ERP Gestão{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card shadow-sm mb-4">
+            <div class="card-header">
+                <h4 class="mb-0"><i class="bi bi-upload"></i> {{ titulo }}</h4>
+            </div>
+            <div class="card-body">
+                <p class="mb-1"><strong>Colunas obrigatórias:</strong> {{ colunas_obrigatorias }}</p>
+                <p class="mb-2 text-muted small"><strong>Colunas opcionais:</strong> {{ colunas_opcionais }}</p>
+                <pre class="bg-light border rounded p-2 small mb-4">{{ exemplo_csv }}</pre>
+
+                <form method="post" enctype="multipart/form-data" novalidate>
+                    {% csrf_token %}
+                    {{ form|crispy }}
+                    <div class="d-flex gap-2 mt-4">
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-upload"></i> Importar
+                        </button>
+                        <a href="{% url voltar_url %}" class="btn btn-outline-secondary">
+                            <i class="bi bi-arrow-left"></i> Voltar
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        {% if resultado %}
+        <div class="card shadow-sm">
+            <div class="card-header">
+                <h5 class="mb-0">Resultado da importação</h5>
+            </div>
+            <div class="card-body">
+                <div class="d-flex gap-3 mb-3">
+                    <span class="badge bg-secondary">Linhas lidas: {{ resultado.total_linhas }}</span>
+                    <span class="badge bg-success">Importados: {{ resultado.importados }}</span>
+                    <span class="badge bg-danger">Erros: {{ resultado.erros|length }}</span>
+                </div>
+
+                {% if resultado.erros %}
+                <table class="table table-sm table-bordered">
+                    <thead>
+                        <tr>
+                            <th>Linha</th>
+                            <th>Erro</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in resultado.erros %}
+                        <tr>
+                            <td>{{ item.linha }}</td>
+                            <td>{{ item.erro }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

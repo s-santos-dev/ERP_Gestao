@@ -153,6 +153,20 @@ ERP_Gestao/
 
 > Dica: se preferir não passar `--settings` em todo comando, exporte a variável `DJANGO_SETTINGS_MODULE=config.settings.development` no seu shell (passo 5) — assim os comandos do `manage.py` usam essa configuração por padrão.
 
+## Cadastros Base (Fase 1)
+
+O app `apps/cadastros` implementa os cadastros base multi-tenant, sempre isolados por empresa (`BaseModel` + `AuditavelMixin` + `TenantManager`), com soft-delete (`ativo=False`) e validação de módulo/permissão (HTTP 403 quando o módulo da empresa está desligado ou o usuário não tem permissão):
+
+- **Clientes** (`/cadastros/clientes/`): exige `modulo_vendas` ativo e `pode_vender` (ou superusuário). CPF/CNPJ limpo e validado com dígitos verificadores, único por empresa.
+- **Fornecedores** (`/cadastros/fornecedores/`): exige `modulo_compras` ativo e `pode_comprar` (ou superusuário). CPF/CNPJ limpo e validado com dígitos verificadores, único por empresa.
+- **Produtos** (`/cadastros/produtos/`): exige `modulo_estoque` ativo e `pode_gerenciar_estoque` (ou superusuário). Código interno único por empresa e valores (`preco_venda`, `preco_custo`, `estoque_minimo`) armazenados exclusivamente em `Decimal`.
+
+### Importação via CSV
+
+- **Clientes** (`/cadastros/clientes/importar/`): colunas obrigatórias `nome`, `tipo_pessoa` (`PF` ou `PJ`), `cpf_cnpj`. Opcionais: `nome_fantasia`, `inscricao_estadual`, `telefone`, `celular`, `email`, `site`, `cep`, `logradouro`, `numero`, `complemento`, `bairro`, `cidade`, `estado`, `observacoes`.
+- **Produtos** (`/cadastros/produtos/importar/`): colunas obrigatórias `codigo`, `nome`, `preco_venda`. Opcionais: `descricao`, `unidade_medida` (padrão `UN`), `preco_custo`, `estoque_minimo`, `ativo`.
+- Aceita arquivos `.csv` (UTF-8 ou Latin-1, delimitador `,` ou `;`, máx. 5 MB), com validação linha a linha e relatório de erros sem importar linhas inválidas.
+
 ## Colaboradores
 
 Este projeto é fruto do trabalho em equipe de:

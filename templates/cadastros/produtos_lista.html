@@ -1,0 +1,78 @@
+{% extends 'base.html' %}
+
+{% block title %}Produtos - ERP Gestão{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2><i class="bi bi-box-seam"></i> Produtos</h2>
+    <div class="d-flex gap-2">
+        <a href="{% url 'cadastros:produto_importar' %}" class="btn btn-outline-secondary">
+            <i class="bi bi-upload"></i> Importar CSV
+        </a>
+        <a href="{% url 'cadastros:produto_criar' %}" class="btn btn-primary">
+            <i class="bi bi-plus-lg"></i> Novo Produto
+        </a>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body">
+        <form method="get" class="row g-2 mb-3">
+            <div class="col-md-6">
+                <input type="text" name="q" value="{{ busca }}" class="form-control" placeholder="Buscar por código, nome ou descrição">
+            </div>
+            <div class="col-auto">
+                <button type="submit" class="btn btn-outline-primary">
+                    <i class="bi bi-search"></i> Buscar
+                </button>
+                {% if busca %}
+                <a href="{% url 'cadastros:produto_lista' %}" class="btn btn-outline-secondary">Limpar</a>
+                {% endif %}
+            </div>
+        </form>
+
+        <table class="table table-hover">
+            <thead>
+                <tr>
+                    <th>Código</th>
+                    <th>Nome</th>
+                    <th>Unidade</th>
+                    <th>Custo</th>
+                    <th>Venda</th>
+                    <th>Est. Mínimo</th>
+                    <th>Ações</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for produto in produtos %}
+                <tr>
+                    <td><strong>{{ produto.codigo }}</strong></td>
+                    <td>
+                        {{ produto.nome }}
+                        {% if produto.descricao %}<br><small class="text-muted">{{ produto.descricao|truncatechars:60 }}</small>{% endif %}
+                    </td>
+                    <td>{{ produto.unidade_medida }}</td>
+                    <td>R$ {{ produto.preco_custo }}</td>
+                    <td>R$ {{ produto.preco_venda }}</td>
+                    <td>{{ produto.estoque_minimo }}</td>
+                    <td>
+                        <a href="{% url 'cadastros:produto_editar' produto.id %}" class="btn btn-sm btn-outline-primary">
+                            <i class="bi bi-pencil"></i>
+                        </a>
+                        <a href="{% url 'cadastros:produto_desativar' produto.id %}" class="btn btn-sm btn-outline-danger">
+                            <i class="bi bi-trash"></i>
+                        </a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="7" class="text-center text-muted py-4">
+                        Nenhum produto cadastrado.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

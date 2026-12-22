@@ -39,6 +39,7 @@ LOCAL_APPS = [
     'apps.empresas',       # Gestão de empresas/tenants
     'apps.usuarios',       # Usuários customizados
     'apps.auditoria',      # Logs de auditoria
+    'apps.cadastros',      # Cadastros base: clientes, fornecedores e produtos
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS

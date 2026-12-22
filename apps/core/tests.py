@@ -149,3 +149,97 @@ def test_modelos_globais_permitem_empresa_nula_e_negocio_impoem_obrigatoriedade(
         modelo = type(registro)
         with pytest.raises(IntegrityError), transaction.atomic():
             modelo.objects.filter(pk=registro.pk).update(empresa=None)
+
+
+@pytest.mark.django_db
+def test_seed_demo_cria_dados_realistas_e_idempotente(monkeypatch):
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    from apps.estoque.selectors import saldo_resumo
+    from apps.vendas.models import PedidoVenda
+
+    monkeypatch.setenv("DEMO_PASSWORD", "senha-demo-teste-temporaria-123")
+    out1 = StringIO()
+    call_command("seed_demo", stdout=out1)
+
+    empresa = Empresa.objects.get(cnpj="10203040000194")
+    assert empresa.nome_fantasia == "Mercadinho Exemplo"
+
+    contagens_1 = {
+        "usuarios": Usuario.objects.filter(empresa=empresa).count(),
+        "clientes": Cliente.objects.para_empresa(empresa).count(),
+        "fornecedores": Fornecedor.objects.para_empresa(empresa).count(),
+        "produtos": Produto.objects.para_empresa(empresa).count(),
+        "saldos": SaldoEstoque.objects.para_empresa(empresa).count(),
+        "movimentacoes": MovimentacaoEstoque.objects.para_empresa(empresa).count(),
+        "categorias": CategoriaFinanceira.objects.para_empresa(empresa).count(),
+        "lancamentos": Lancamento.objects.para_empresa(empresa).count(),
+        "baixas": BaixaFinanceira.objects.para_empresa(empresa).count(),
+        "pedidos": PedidoVenda.objects.para_empresa(empresa).count(),
+    }
+    assert contagens_1["usuarios"] == 3
+    assert contagens_1["clientes"] == 4
+    assert contagens_1["fornecedores"] == 2
+    assert contagens_1["produtos"] == 8
+    assert contagens_1["pedidos"] == 4
+    assert saldo_resumo(empresa)["abaixo_ou_no_minimo"] >= 2
+    assert PedidoVenda.objects.para_empresa(empresa).filter(
+        status=PedidoVenda.STATUS_CONFIRMADO
+    ).count() == 2
+    assert PedidoVenda.objects.para_empresa(empresa).filter(
+        status=PedidoVenda.STATUS_CANCELADO
+    ).count() == 1
+    assert PedidoVenda.objects.para_empresa(empresa).filter(
+        status=PedidoVenda.STATUS_RASCUNHO
+    ).count() == 1
+    assert Lancamento.objects.para_empresa(empresa).filter(
+        status=Lancamento.STATUS_PARCIAL
+    ).exists()
+    assert Lancamento.objects.para_empresa(empresa).filter(
+        status=Lancamento.STATUS_ABERTA, data_vencimento__lt=date.today()
+    ).exists()
+    assert "senha-demo-teste-temporaria-123" not in out1.getvalue()
+
+    # Segunda execução não deve duplicar nenhum registro
+    out2 = StringIO()
+    call_command("seed_demo", stdout=out2)
+    contagens_2 = {
+        "usuarios": Usuario.objects.filter(empresa=empresa).count(),
+        "clientes": Cliente.objects.para_empresa(empresa).count(),
+        "fornecedores": Fornecedor.objects.para_empresa(empresa).count(),
+        "produtos": Produto.objects.para_empresa(empresa).count(),
+        "saldos": SaldoEstoque.objects.para_empresa(empresa).count(),
+        "movimentacoes": MovimentacaoEstoque.objects.para_empresa(empresa).count(),
+        "categorias": CategoriaFinanceira.objects.para_empresa(empresa).count(),
+        "lancamentos": Lancamento.objects.para_empresa(empresa).count(),
+        "baixas": BaixaFinanceira.objects.para_empresa(empresa).count(),
+        "pedidos": PedidoVenda.objects.para_empresa(empresa).count(),
+    }
+    assert contagens_2 == contagens_1
+    assert "Nenhum usuário novo criado" in out2.getvalue()
+
+
+@pytest.mark.django_db
+def test_seed_demo_gera_senha_quando_env_ausente_sem_sobrescrever(monkeypatch):
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    monkeypatch.delenv("DEMO_PASSWORD", raising=False)
+    out1 = StringIO()
+    call_command("seed_demo", stdout=out1)
+    texto1 = out1.getvalue()
+    assert "Senha gerada" in texto1
+    senha_gerada = texto1.split("criados agora): ")[1].splitlines()[0].strip()
+    assert len(senha_gerada) >= 12
+
+    admin = Usuario.objects.get(email="admin@mercadinhoexemplo.test")
+    assert admin.check_password(senha_gerada)
+
+    out2 = StringIO()
+    call_command("seed_demo", stdout=out2)
+    assert "Senha gerada" not in out2.getvalue()
+    admin.refresh_from_db()
+    assert admin.check_password(senha_gerada)

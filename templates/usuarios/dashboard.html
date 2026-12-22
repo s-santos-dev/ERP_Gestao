@@ -1,12 +1,12 @@
 <!-- templates/usuarios/dashboard.html -->
 {% extends 'base.html' %}
 
-{% block title %}Dashboard - ERP Gestão{% endblock %}
+{% block title %}Dashboard - LojaNoPonto{% endblock %}
 
 {% block content %}
 <div class="row mb-4">
     <div class="col-12">
-        <h2><i class="bi bi-speedometer2"></i> Dashboard</h2>
+        <h2><i class="bi bi-speedometer2"></i> Dashboard — LojaNoPonto</h2>
         <p class="text-muted">Bem-vindo, <strong>{{ user.nome }}</strong>!</p>
     </div>
 </div>
@@ -15,19 +15,17 @@
     <div class="col-md-6 col-xl-3">
         <div class="card text-white bg-primary h-100">
             <div class="card-body">
-                <h5 class="card-title"><i class="bi bi-building"></i> Empresa</h5>
-                <p class="card-text">{{ empresa|default:"Não vinculada" }}</p>
-                <a href="{% url 'empresas:lista' %}" class="btn btn-light btn-sm">Gerenciar</a>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-md-6 col-xl-3">
-        <div class="card text-white bg-success h-100">
-            <div class="card-body">
-                <h5 class="card-title"><i class="bi bi-people"></i> Usuários</h5>
-                <p class="card-text">Gerenciar usuários do sistema</p>
-                <a href="#" class="btn btn-light btn-sm">Ver todos</a>
+                <h5 class="card-title"><i class="bi bi-cart-check"></i> Vendas</h5>
+                <p class="card-text">Pedidos, clientes e faturamento</p>
+                {% if user.empresa and user.empresa.modulo_vendas %}
+                    {% if user.is_superuser or user.pode_vender %}
+                        <a href="{% url 'vendas:pedido_lista' %}" class="btn btn-light btn-sm">Abrir pedidos</a>
+                    {% else %}
+                        <span class="badge bg-light text-dark">Sem permissão</span>
+                    {% endif %}
+                {% else %}
+                    <span class="badge bg-light text-dark">Módulo desativado</span>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -35,9 +33,17 @@
     <div class="col-md-6 col-xl-3">
         <div class="card text-white bg-warning h-100">
             <div class="card-body">
-                <h5 class="card-title"><i class="bi bi-box-seam"></i> Estoque</h5>
-                <p class="card-text">Módulo em desenvolvimento</p>
-                <span class="badge bg-light text-dark">Em breve</span>
+                <h5 class="card-title"><i class="bi bi-boxes"></i> Estoque</h5>
+                <p class="card-text">Saldos, custo médio e alertas</p>
+                {% if user.empresa and user.empresa.modulo_estoque %}
+                    {% if user.is_superuser or user.pode_gerenciar_estoque %}
+                        <a href="{% url 'estoque:saldo_lista' %}" class="btn btn-light btn-sm">Ver saldos</a>
+                    {% else %}
+                        <span class="badge bg-light text-dark">Sem permissão</span>
+                    {% endif %}
+                {% else %}
+                    <span class="badge bg-light text-dark">Módulo desativado</span>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -46,8 +52,26 @@
         <div class="card text-white bg-info h-100">
             <div class="card-body">
                 <h5 class="card-title"><i class="bi bi-cash-stack"></i> Financeiro</h5>
-                <p class="card-text">Módulo em desenvolvimento</p>
-                <span class="badge bg-light text-dark">Em breve</span>
+                <p class="card-text">Contas a pagar/receber e caixa</p>
+                {% if user.empresa and user.empresa.modulo_financeiro %}
+                    {% if user.is_superuser or user.pode_ver_financeiro %}
+                        <a href="{% url 'financeiro:fluxo_caixa' %}" class="btn btn-light btn-sm">Fluxo de caixa</a>
+                    {% else %}
+                        <span class="badge bg-light text-dark">Sem permissão</span>
+                    {% endif %}
+                {% else %}
+                    <span class="badge bg-light text-dark">Módulo desativado</span>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-xl-3">
+        <div class="card text-white bg-success h-100">
+            <div class="card-body">
+                <h5 class="card-title"><i class="bi bi-building"></i> Empresa</h5>
+                <p class="card-text">{{ empresa|default:"Não vinculada" }}</p>
+                <a href="{% url 'empresas:lista' %}" class="btn btn-light btn-sm">Gerenciar</a>
             </div>
         </div>
     </div>

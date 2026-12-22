@@ -182,6 +182,39 @@ O app `apps/vendas` fecha o ciclo cadastros → estoque → financeiro → venda
 - **Confirmação atômica**: baixa cada item via `movimentacao_registrar` (`SAIDA`, gravando o custo médio vigente como CMV) e gera a conta a receber via `lancamento_criar` (vencimento padrão de 30 dias, ou `0` para à vista). Se faltar estoque em qualquer item, nada é baixado nem lançado.
 - **Cancelamento atômico**: rascunho cancela direto; confirmado exige lançamento sem baixa, cancela via `lancamento_cancelar` e estorna o estoque via `movimentacao_registrar` (`AJUSTE_POSITIVO`, sem alterar a movimentação original).
 
+## Demonstração (LojaNoPonto)
+
+Para apresentar o **LojaNoPonto** com dados fictícios realistas de uma loja pequena (**Mercadinho Exemplo**, em Teresina/PI), execute no ambiente virtual já configurado:
+
+```bash
+# 1. Defina SECRET_KEY e o settings de desenvolvimento (exemplo no PowerShell)
+$env:SECRET_KEY = "chave-local-apenas-para-demonstracao"
+$env:DJANGO_SETTINGS_MODULE = "config.settings.development"
+
+# 2. Aplique as migrações
+python manage.py migrate
+
+# 3. Execute o seed de demonstração (idempotente: rodar de novo não duplica dados)
+python manage.py seed_demo
+
+# Opcional: defina uma senha temporária via variável de ambiente
+# $env:DEMO_PASSWORD = "sua-senha-temporaria-local"
+# python manage.py seed_demo
+
+# 4. Inicie o servidor local
+python manage.py runserver
+```
+
+Quando `DEMO_PASSWORD` não está definida, o comando gera uma senha aleatória segura e a exibe uma única vez ao criar os usuários. Reexecutar `python manage.py seed_demo` não duplica registros nem altera senhas já existentes.
+
+### Usuários de demonstração (sem senha fixa no código)
+
+- `admin@mercadinhoexemplo.test` — Gerente (acesso a todos os módulos da empresa demo)
+- `vendedor@mercadinhoexemplo.test` — Vendas e estoque
+- `financeiro@mercadinhoexemplo.test` — Financeiro e fornecedores
+
+O seed cria 4 clientes, 2 fornecedores, 8 produtos (com valores em `Decimal`), movimentações e saldos com custo médio ponderado (incluindo alertas de estoque mínimo), contas a pagar/receber (com vencidas e baixas parciais) e pedidos de venda (confirmados, cancelado com estorno e rascunho pronto para confirmar ao vivo).
+
 ## Colaboradores
 
 Este projeto é fruto do trabalho em equipe de:

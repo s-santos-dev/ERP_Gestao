@@ -13,6 +13,7 @@ urlpatterns = [
     path('cadastros/', include('apps.cadastros.urls')),
     path('estoque/', include('apps.estoque.urls')),
     path('financeiro/', include('apps.financeiro.urls')),
+    path('vendas/', include('apps.vendas.urls')),
 ]
 
 if settings.DEBUG:

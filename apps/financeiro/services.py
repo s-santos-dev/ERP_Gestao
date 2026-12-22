@@ -129,3 +129,50 @@ def lancamento_baixar(
         lancamento.atualizado_por = usuario
         lancamento.save()
     return baixa
+
+
+def lancamento_cancelar(
+    *, empresa, lancamento_id, motivo: str = '', usuario=None
+) -> Lancamento:
+    """
+    Cancela um lançamento aberto e sem baixas de forma atômica.
+
+    A linha é bloqueada (select_for_update) e filtrada por empresa para
+    impedir cancelamento cruzado entre tenants ou corrida com uma baixa.
+    """
+    _exigir_empresa(empresa)
+    if usuario is not None and getattr(usuario, 'empresa_id', None) != empresa.id:
+        raise ValidationError('O usuário informado não pertence à empresa informada.')
+
+    motivo_limpo = (motivo or '').strip()
+
+    with transaction.atomic():
+        lancamento = (
+            Lancamento.objects.para_empresa(empresa)
+            .select_for_update()
+            .filter(pk=lancamento_id, ativo=True)
+            .first()
+        )
+        if lancamento is None:
+            raise ValidationError('Lançamento não encontrado.')
+        if lancamento.status == Lancamento.STATUS_CANCELADA:
+            raise ValidationError('Lançamento já está cancelado.')
+        if (
+            lancamento.valor_baixado > Decimal('0.00')
+            or lancamento.baixas.filter(ativo=True).exists()
+        ):
+            raise ValidationError(
+                'Não é possível cancelar lançamento que já possui baixa registrada.'
+            )
+        if lancamento.status != Lancamento.STATUS_ABERTA:
+            raise ValidationError(
+                'Somente lançamentos abertos e sem baixas podem ser cancelados.'
+            )
+
+        lancamento.status = Lancamento.STATUS_CANCELADA
+        if motivo_limpo:
+            prefixo = f'{lancamento.observacoes}\n' if lancamento.observacoes else ''
+            lancamento.observacoes = f'{prefixo}Cancelado: {motivo_limpo}'
+        lancamento.atualizado_por = usuario
+        lancamento.save()
+    return lancamento

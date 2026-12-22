@@ -1,0 +1,155 @@
+{% extends 'base.html' %}
+{% load crispy_forms_tags %}
+
+{% block title %}Pedido {{ pedido.codigo }} - ERP Gestão{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h2 class="mb-1">
+            <i class="bi bi-receipt"></i> Pedido {{ pedido.codigo }}
+            {% if pedido.status == 'rascunho' %}
+                <span class="badge bg-secondary fs-6">Rascunho</span>
+            {% elif pedido.status == 'confirmado' %}
+                <span class="badge bg-success fs-6">Confirmado</span>
+            {% else %}
+                <span class="badge bg-danger fs-6">Cancelado</span>
+            {% endif %}
+        </h2>
+        <div class="text-muted">Cliente: <strong>{{ pedido.cliente }}</strong> | Data: {{ pedido.data_pedido|date:"d/m/Y" }}</div>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{% url 'vendas:pedido_lista' %}" class="btn btn-outline-secondary">
+            <i class="bi bi-arrow-left"></i> Voltar
+        </a>
+        {% if pedido.status == 'rascunho' %}
+            <a href="{% url 'vendas:pedido_confirmar' pedido.id %}" class="btn btn-success">
+                <i class="bi bi-check-circle"></i> Confirmar Pedido
+            </a>
+        {% endif %}
+        {% if pedido.status != 'cancelado' %}
+            <a href="{% url 'vendas:pedido_cancelar' pedido.id %}" class="btn btn-outline-danger">
+                <i class="bi bi-x-circle"></i> Cancelar Pedido
+            </a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <div class="text-muted small">Desconto Total</div>
+                <div class="fs-4 fw-bold">R$ {{ pedido.desconto }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <div class="text-muted small">Valor Total</div>
+                <div class="fs-4 fw-bold text-primary">R$ {{ pedido.valor_total }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <div class="text-muted small">Conta a Receber</div>
+                {% if pedido.lancamento_receber %}
+                    <div class="fw-bold">{{ pedido.lancamento_receber.status_rotulo }} — R$ {{ pedido.lancamento_receber.valor }}</div>
+                    <div class="small text-muted">Venc.: {{ pedido.lancamento_receber.data_vencimento|date:"d/m/Y" }}</div>
+                {% else %}
+                    <div class="text-muted">Gerada ao confirmar</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if pedido.observacoes %}
+<div class="alert alert-light border mb-4">
+    <strong>Observações:</strong><br>
+    {{ pedido.observacoes|linebreaksbr }}
+</div>
+{% endif %}
+
+<div class="card shadow-sm mb-4">
+    <div class="card-header">
+        <h5 class="mb-0">Itens do Pedido</h5>
+    </div>
+    <div class="card-body">
+        <table class="table table-hover">
+            <thead>
+                <tr>
+                    <th>Produto</th>
+                    <th>Qtd.</th>
+                    <th>Preço Unit.</th>
+                    <th>Desconto</th>
+                    <th>Subtotal</th>
+                    {% if pedido.status == 'rascunho' %}<th>Ações</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in itens %}
+                <tr>
+                    <td><strong>{{ item.produto.codigo }}</strong> — {{ item.produto.nome }}</td>
+                    <td>{{ item.quantidade }}</td>
+                    <td>R$ {{ item.preco_unitario }}</td>
+                    <td>R$ {{ item.desconto }}</td>
+                    <td><strong>R$ {{ item.subtotal }}</strong></td>
+                    {% if pedido.status == 'rascunho' %}
+                    <td>
+                        <form method="post" action="{% url 'vendas:item_remover' pedido.id item.id %}" class="d-inline">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-sm btn-outline-danger">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </form>
+                    </td>
+                    {% endif %}
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="{% if pedido.status == 'rascunho' %}6{% else %}5{% endif %}" class="text-center text-muted py-3">
+                        Nenhum item adicionado.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% if item_form %}
+<div class="card shadow-sm">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-plus-circle"></i> Adicionar Item</h5>
+    </div>
+    <div class="card-body">
+        <form method="post" action="{% url 'vendas:item_adicionar' pedido.id %}" novalidate>
+            {% csrf_token %}
+            {{ item_form|crispy }}
+            <button type="submit" class="btn btn-primary mt-3">
+                <i class="bi bi-plus-lg"></i> Adicionar Item
+            </button>
+        </form>
+    </div>
+</div>
+{{ produto_precos|json_script:"produto-precos" }}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const dataEl = document.getElementById("produto-precos");
+    const selectProduto = document.getElementById("id_produto");
+    const inputPreco = document.getElementById("id_preco_unitario");
+    if (!dataEl || !selectProduto || !inputPreco) return;
+    const precos = JSON.parse(dataEl.textContent);
+    selectProduto.addEventListener("change", function () {
+        if (precos[this.value] !== undefined) {
+            inputPreco.value = precos[this.value];
+        }
+    });
+});
+</script>
+{% endif %}
+{% endblock %}

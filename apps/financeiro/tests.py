@@ -15,7 +15,11 @@ from apps.financeiro.selectors import (
     lancamento_obter_por_id,
     lancamentos_vencidos,
 )
-from apps.financeiro.services import lancamento_baixar, lancamento_criar
+from apps.financeiro.services import (
+    lancamento_baixar,
+    lancamento_cancelar,
+    lancamento_criar,
+)
 from apps.usuarios.models import Usuario
 
 HOJE = date.today()
@@ -311,3 +315,48 @@ def test_baixar_exige_modulo_e_login(client, cenario):
     a.save()
     client.force_login(user_a)
     assert client.get(url).status_code == 403
+
+
+@pytest.mark.django_db
+def test_lancamento_cancelar_aberto_e_fluxo_caixa(cenario):
+    a, _, user_a, _ = cenario
+    conta = _conta(a, valor='150.00', tipo=Lancamento.TIPO_RECEBER, venc=HOJE)
+    cancelado = lancamento_cancelar(
+        empresa=a, lancamento_id=conta.pk, motivo='Desistência do cliente', usuario=user_a
+    )
+    assert cancelado.status == Lancamento.STATUS_CANCELADA
+    assert cancelado.atualizado_por == user_a
+    assert 'Desistência do cliente' in cancelado.observacoes
+    fluxo = fluxo_caixa(a, HOJE, HOJE)
+    assert fluxo['receitas']['previsto'] == Decimal('0.00')
+
+    with pytest.raises(ValidationError, match='já está cancelado'):
+        lancamento_cancelar(empresa=a, lancamento_id=conta.pk, usuario=user_a)
+
+
+@pytest.mark.django_db
+def test_lancamento_cancelar_rejeita_com_baixa_e_outro_tenant(cenario):
+    a, b, user_a, user_b = cenario
+    conta_parcial = _conta(a, valor='100.00', tipo=Lancamento.TIPO_RECEBER)
+    lancamento_baixar(
+        empresa=a, lancamento_id=conta_parcial.pk, valor=Decimal('20.00'), usuario=user_a
+    )
+    with pytest.raises(ValidationError, match='baixa registrada'):
+        lancamento_cancelar(empresa=a, lancamento_id=conta_parcial.pk, usuario=user_a)
+
+    conta_paga = _conta(a, valor='50.00', tipo=Lancamento.TIPO_RECEBER)
+    lancamento_baixar(
+        empresa=a, lancamento_id=conta_paga.pk, valor=Decimal('50.00'), usuario=user_a
+    )
+    with pytest.raises(ValidationError, match='baixa registrada'):
+        lancamento_cancelar(empresa=a, lancamento_id=conta_paga.pk, usuario=user_a)
+
+    conta_a = _conta(a, valor='80.00', tipo=Lancamento.TIPO_RECEBER)
+    with pytest.raises(ValidationError, match='não encontrado'):
+        lancamento_cancelar(empresa=b, lancamento_id=conta_a.pk, usuario=user_b)
+
+    with pytest.raises(ValidationError, match='usuário informado'):
+        lancamento_cancelar(empresa=a, lancamento_id=conta_a.pk, usuario=user_b)
+
+    conta_a.refresh_from_db()
+    assert conta_a.status == Lancamento.STATUS_ABERTA

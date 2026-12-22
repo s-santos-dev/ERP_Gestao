@@ -174,6 +174,14 @@ O app `apps/estoque` controla o saldo por empresa + produto, histórico imutáve
 - **Saldos** (`/estoque/`): resumo no topo (produtos com saldo, valor total em estoque e itens no mínimo ou abaixo), busca por código/nome e destaque visual quando `quantidade_atual <= estoque_minimo`. Atualizado apenas via service em transação atômica.
 - **Movimentações** (`/estoque/movimentacoes/` e `/estoque/movimentacoes/nova/`): registros imutáveis de `ENTRADA` (exige `custo_unitario` e recalcula o custo médio ponderado), `SAIDA` (recusa saldo negativo e mantém o custo médio), `AJUSTE_POSITIVO` e `AJUSTE_NEGATIVO` (exigem `motivo`; ajuste negativo recusa saldo negativo). Todas as quantidades e custos usam exclusivamente `Decimal`.
 
+## Vendas (Fase 4)
+
+O app `apps/vendas` fecha o ciclo cadastros → estoque → financeiro → vendas com pedidos de venda multi-tenant protegidos por `modulo_vendas` e `pode_vender` (ou superusuário, retornando HTTP 403 caso contrário):
+
+- **Pedidos** (`/vendas/`): lista com filtro por status e cliente, criação em rascunho, inclusão/remoção de itens (produto único por pedido; `subtotal` e `valor_total` sempre calculados em `Decimal`), confirmação e cancelamento.
+- **Confirmação atômica**: baixa cada item via `movimentacao_registrar` (`SAIDA`, gravando o custo médio vigente como CMV) e gera a conta a receber via `lancamento_criar` (vencimento padrão de 30 dias, ou `0` para à vista). Se faltar estoque em qualquer item, nada é baixado nem lançado.
+- **Cancelamento atômico**: rascunho cancela direto; confirmado exige lançamento sem baixa, cancela via `lancamento_cancelar` e estorna o estoque via `movimentacao_registrar` (`AJUSTE_POSITIVO`, sem alterar a movimentação original).
+
 ## Colaboradores
 
 Este projeto é fruto do trabalho em equipe de:

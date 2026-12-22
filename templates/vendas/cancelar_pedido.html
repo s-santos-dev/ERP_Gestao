@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% load crispy_forms_tags %}
+
+{% block title %}Cancelar Pedido {{ pedido.codigo }} - ERP Gestão{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-6">
+        <div class="card shadow-sm">
+            <div class="card-header">
+                <h4 class="mb-0"><i class="bi bi-x-circle"></i> Cancelar Pedido {{ pedido.codigo }}</h4>
+            </div>
+            <div class="card-body">
+                <p>
+                    Tem certeza que deseja cancelar o pedido <strong>{{ pedido.codigo }}</strong>
+                    ({{ pedido.get_status_display }})?
+                    {% if pedido.status == 'confirmado' %}
+                        O estoque será estornado por ajuste positivo e a conta a receber será cancelada (se ainda não houver baixa).
+                    {% endif %}
+                </p>
+                <form method="post" novalidate>
+                    {% csrf_token %}
+                    {{ form|crispy }}
+                    <div class="d-flex gap-2 mt-4">
+                        <button type="submit" class="btn btn-danger">
+                            <i class="bi bi-x-lg"></i> Confirmar Cancelamento
+                        </button>
+                        <a href="{% url 'vendas:pedido_detalhe' pedido.id %}" class="btn btn-outline-secondary">
+                            Voltar
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

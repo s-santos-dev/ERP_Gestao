@@ -42,6 +42,7 @@ LOCAL_APPS = [
     'apps.cadastros',      # Cadastros base: clientes, fornecedores e produtos
     'apps.estoque',        # Estoque: saldo, movimentações e custo médio
     'apps.financeiro',     # Financeiro: contas a pagar/receber, baixas e fluxo de caixa
+    'apps.vendas',         # Vendas: pedidos, baixa de estoque e contas a receber
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS

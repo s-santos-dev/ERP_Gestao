@@ -79,7 +79,7 @@ def cliente_lista(request):
 def cliente_criar_view(request):
     empresa = request.user.empresa
     if request.method == 'POST':
-        form = ClienteForm(request.POST)
+        form = ClienteForm(request.POST, empresa=empresa)
         if form.is_valid():
             try:
                 cliente = cliente_criar(
@@ -92,7 +92,7 @@ def cliente_criar_view(request):
             except ValidationError as exc:
                 messages.error(request, _mensagem_erro(exc))
     else:
-        form = ClienteForm()
+        form = ClienteForm(empresa=empresa)
     return render(
         request,
         'cadastros/form.html',
@@ -226,7 +226,7 @@ def fornecedor_lista(request):
 def fornecedor_criar_view(request):
     empresa = request.user.empresa
     if request.method == 'POST':
-        form = FornecedorForm(request.POST)
+        form = FornecedorForm(request.POST, empresa=empresa)
         if form.is_valid():
             try:
                 fornecedor = fornecedor_criar(
@@ -239,7 +239,7 @@ def fornecedor_criar_view(request):
             except ValidationError as exc:
                 messages.error(request, _mensagem_erro(exc))
     else:
-        form = FornecedorForm()
+        form = FornecedorForm(empresa=empresa)
     return render(
         request,
         'cadastros/form.html',
@@ -327,7 +327,7 @@ def produto_lista(request):
 def produto_criar_view(request):
     empresa = request.user.empresa
     if request.method == 'POST':
-        form = ProdutoForm(request.POST)
+        form = ProdutoForm(request.POST, empresa=empresa)
         if form.is_valid():
             try:
                 produto = produto_criar(
@@ -340,7 +340,7 @@ def produto_criar_view(request):
             except ValidationError as exc:
                 messages.error(request, _mensagem_erro(exc))
     else:
-        form = ProdutoForm()
+        form = ProdutoForm(empresa=empresa)
     return render(
         request,
         'cadastros/form.html',

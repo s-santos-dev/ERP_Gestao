@@ -205,13 +205,13 @@ python manage.py seed_demo
 python manage.py runserver
 ```
 
-Quando `DEMO_PASSWORD` não está definida, o comando gera uma senha aleatória segura e a exibe uma única vez ao criar os usuários. Reexecutar `python manage.py seed_demo` não duplica registros nem altera senhas já existentes.
+Quando `DEMO_PASSWORD` não está definida, o comando gera uma senha aleatória segura e a exibe uma única vez ao criar os usuários. Em ambientes com `DEBUG=False`, o comando exige a flag explícita `--permitir-demo`. Reexecutar `python manage.py seed_demo` não duplica registros, não altera senhas já existentes e atualiza as datas relativas das contas e pedidos de exemplo.
 
 ### Usuários de demonstração (sem senha fixa no código)
 
-- `admin@mercadinhoexemplo.test` — Gerente (acesso a todos os módulos da empresa demo)
+- `admin@mercadinhoexemplo.test` — Gerente (módulos ativos: vendas, estoque e financeiro; `modulo_compras` desligado na empresa demo)
 - `vendedor@mercadinhoexemplo.test` — Vendas e estoque
-- `financeiro@mercadinhoexemplo.test` — Financeiro e fornecedores
+- `financeiro@mercadinhoexemplo.test` — Financeiro
 
 O seed cria 4 clientes, 2 fornecedores, 8 produtos (com valores em `Decimal`), movimentações e saldos com custo médio ponderado (incluindo alertas de estoque mínimo), contas a pagar/receber (com vencidas e baixas parciais) e pedidos de venda (confirmados, cancelado com estorno e rascunho pronto para confirmar ao vivo).
 

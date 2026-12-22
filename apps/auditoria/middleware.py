@@ -1,23 +1,33 @@
-# apps/auditoria/middleware.py
-from .services import registrar_auditoria
+import ipaddress
+
+from .signals import clear_audit_context, set_audit_request
 
 
 class AuditoriaMiddleware:
-    """Middleware que captura IP e User-Agent para auditoria."""
-    
+    """Middleware que captura usuário, IP e User-Agent da requisição para auditoria."""
+
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        # Adiciona IP e User-Agent na request para uso em views/signals
         request.ip_address = self._get_client_ip(request)
         request.user_agent = request.META.get('HTTP_USER_AGENT', '')
-        
-        response = self.get_response(request)
-        return response
-    
+        set_audit_request(request)
+        try:
+            return self.get_response(request)
+        finally:
+            clear_audit_context()
+
     def _get_client_ip(self, request):
         x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            return x_forwarded_for.split(',')[0].strip()
-        return request.META.get('REMOTE_ADDR')
+        candidato = (
+            x_forwarded_for.split(',')[0].strip()
+            if x_forwarded_for
+            else request.META.get('REMOTE_ADDR')
+        )
+        if not candidato:
+            return None
+        try:
+            return str(ipaddress.ip_address(candidato))
+        except ValueError:
+            return None

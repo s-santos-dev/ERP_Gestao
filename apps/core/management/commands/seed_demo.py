@@ -15,7 +15,8 @@ import secrets
 from datetime import date, timedelta
 from decimal import Decimal
 
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.cadastros.selectors import (
@@ -83,7 +84,7 @@ DEMO_USUARIOS = [
         'departamento': 'Financeiro',
         'is_staff': False,
         'pode_vender': False,
-        'pode_comprar': True,
+        'pode_comprar': False,
         'pode_gerenciar_estoque': False,
         'pode_ver_financeiro': True,
         'pode_gerenciar_usuarios': False,
@@ -247,7 +248,20 @@ DEMO_MOVIMENTACOES = [
 class Command(BaseCommand):
     help = 'Cria dados de demonstração idempotentes para o LojaNoPonto (Mercadinho Exemplo).'
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--permitir-demo',
+            action='store_true',
+            default=False,
+            help='Permite executar o seed de demonstração mesmo com DEBUG=False.',
+        )
+
     def handle(self, *args, **options):
+        if not settings.DEBUG and not options.get('permitir_demo'):
+            raise CommandError(
+                'Recusado: seed_demo só pode rodar com DEBUG=True ou passando --permitir-demo.'
+            )
+
         hoje = date.today()
         senha_env = os.environ.get('DEMO_PASSWORD', '').strip()
         senha_gerada = None
@@ -264,6 +278,7 @@ class Command(BaseCommand):
             'categorias': 0,
             'lancamentos': 0,
             'pedidos': 0,
+            'datas_atualizadas': 0,
         }
 
         with transaction.atomic():
@@ -282,15 +297,23 @@ class Command(BaseCommand):
                     telefone='(86) 3000-0000',
                     email='contato@mercadinhoexemplo.test',
                     modulo_vendas=True,
-                    modulo_compras=True,
+                    modulo_compras=False,
                     modulo_estoque=True,
                     modulo_financeiro=True,
                 )
                 empresa_criada = True
+            elif empresa.modulo_compras:
+                empresa.modulo_compras = False
+                empresa.save(update_fields=['modulo_compras'])
 
             usuarios = {}
             for dados in DEMO_USUARIOS:
                 usuario = Usuario.objects.filter(email=dados['email']).first()
+                if usuario is not None and usuario.empresa_id != empresa.id:
+                    raise CommandError(
+                        f"Conflito de tenant: o usuário {dados['email']} já pertence a outra empresa "
+                        'e não será reutilizado.'
+                    )
                 if usuario is None:
                     usuario = Usuario.objects.create_user(
                         email=dados['email'],
@@ -427,10 +450,12 @@ class Command(BaseCommand):
                 },
             ]
             for item in contas_demo:
-                existe = Lancamento.objects.para_empresa(empresa).filter(
-                    documento=item['documento']
-                ).exists()
-                if not existe:
+                lanc_existente = (
+                    Lancamento.objects.para_empresa(empresa)
+                    .filter(documento=item['documento'])
+                    .first()
+                )
+                if lanc_existente is None:
                     campos = {
                         'descricao': item['descricao'],
                         'categoria': item['categoria'],
@@ -461,20 +486,70 @@ class Command(BaseCommand):
                             usuario=financeiro,
                         )
                     resumo['lancamentos'] += 1
+                else:
+                    if (
+                        lanc_existente.data_emissao != item['data_emissao']
+                        or lanc_existente.data_vencimento != item['data_vencimento']
+                    ):
+                        lanc_existente.data_emissao = item['data_emissao']
+                        lanc_existente.data_vencimento = item['data_vencimento']
+                        lanc_existente.atualizado_por = financeiro
+                        lanc_existente.save()
+                        resumo['datas_atualizadas'] += 1
+                    if item['baixa'] is not None:
+                        _, data_baixa, _, obs = item['baixa']
+                        baixa = lanc_existente.baixas.filter(observacoes=obs).first()
+                        if baixa is not None and baixa.data_baixa != data_baixa:
+                            baixa.data_baixa = data_baixa
+                            baixa.atualizado_por = financeiro
+                            baixa.save()
+                            resumo['datas_atualizadas'] += 1
 
             # Pedidos de venda (identificados por marcador único em observacoes para idempotência)
-            def _pedido_existe(marcador: str) -> bool:
+            def _obter_pedido(marcador: str):
                 return (
                     pedido_listar(empresa)
                     .filter(observacoes__contains=marcador)
-                    .exists()
+                    .first()
                 )
 
-            if not _pedido_existe('[DEMO-PV-001]'):
+            def _atualizar_datas_pedido(
+                pedido,
+                data_pedido: date,
+                dias_vencimento: int | None = None,
+                data_baixa: date | None = None,
+                obs_baixa: str = '',
+            ):
+                if pedido.data_pedido != data_pedido:
+                    pedido.data_pedido = data_pedido
+                    pedido.atualizado_por = vendedor
+                    pedido.save()
+                    resumo['datas_atualizadas'] += 1
+                if dias_vencimento is not None and pedido.lancamento_receber_id is not None:
+                    lanc = pedido.lancamento_receber
+                    novo_venc = data_pedido + timedelta(days=dias_vencimento)
+                    if lanc.data_emissao != data_pedido or lanc.data_vencimento != novo_venc:
+                        lanc.data_emissao = data_pedido
+                        lanc.data_vencimento = novo_venc
+                        lanc.atualizado_por = financeiro
+                        lanc.save()
+                        resumo['datas_atualizadas'] += 1
+                    if data_baixa is not None and obs_baixa:
+                        baixa = lanc.baixas.filter(observacoes=obs_baixa).first()
+                        if baixa is not None and baixa.data_baixa != data_baixa:
+                            baixa.data_baixa = data_baixa
+                            baixa.atualizado_por = financeiro
+                            baixa.save()
+                            resumo['datas_atualizadas'] += 1
+
+            data_pv1 = hoje - timedelta(days=3)
+            data_baixa_pv1 = hoje - timedelta(days=2)
+            p1_existente = _obter_pedido('[DEMO-PV-001]')
+            if p1_existente is None:
                 p1 = pedido_criar(
                     empresa=empresa,
                     cliente=clientes['20304050000170'],
-                    data_pedido=hoje - timedelta(days=3),
+                    data_pedido=data_pv1,
                     desconto=Decimal('14.10'),
                     observacoes='[DEMO-PV-001] Pedido confirmado com recebimento parcial.',
                     usuario=vendedor,
@@ -487,18 +562,28 @@ class Command(BaseCommand):
                     empresa=empresa,
                     lancamento_id=p1.lancamento_receber_id,
                     valor=Decimal('100.00'),
-                    data_baixa=hoje - timedelta(days=2),
+                    data_baixa=data_baixa_pv1,
                     forma_pagamento='pix',
                     observacoes='Sinal pago via PIX',
                     usuario=financeiro,
                 )
                 resumo['pedidos'] += 1
+            else:
+                _atualizar_datas_pedido(
+                    p1_existente,
+                    data_pv1,
+                    dias_vencimento=0,
+                    data_baixa=data_baixa_pv1,
+                    obs_baixa='Sinal pago via PIX',
+                )
 
-            if not _pedido_existe('[DEMO-PV-002]'):
+            data_pv2 = hoje - timedelta(days=1)
+            p2_existente = _obter_pedido('[DEMO-PV-002]')
+            if p2_existente is None:
                 p2 = pedido_criar(
                     empresa=empresa,
                     cliente=clientes['30405060000155'],
-                    data_pedido=hoje - timedelta(days=1),
+                    data_pedido=data_pv2,
                     desconto=Decimal('0.00'),
                     observacoes='[DEMO-PV-002] Pedido confirmado a prazo (30 dias).',
                     usuario=vendedor,
@@ -508,12 +593,16 @@ class Command(BaseCommand):
                 item_adicionar(empresa=empresa, pedido_id=p2.pk, produto=produtos['AGU-500'], quantidade=Decimal('4.000'), usuario=vendedor)
                 pedido_confirmar(empresa=empresa, pedido_id=p2.pk, dias_vencimento=30, categoria=cat_vendas, usuario=vendedor)
                 resumo['pedidos'] += 1
+            else:
+                _atualizar_datas_pedido(p2_existente, data_pv2, dias_vencimento=30)
 
-            if not _pedido_existe('[DEMO-PV-003]'):
+            data_pv3 = hoje - timedelta(days=4)
+            p3_existente = _obter_pedido('[DEMO-PV-003]')
+            if p3_existente is None:
                 p3 = pedido_criar(
                     empresa=empresa,
                     cliente=clientes['10020030088'],
-                    data_pedido=hoje - timedelta(days=4),
+                    data_pedido=data_pv3,
                     desconto=Decimal('0.00'),
                     observacoes='[DEMO-PV-003] Pedido confirmado e depois cancelado.',
                     usuario=vendedor,
@@ -523,8 +612,11 @@ class Command(BaseCommand):
                 pedido_confirmar(empresa=empresa, pedido_id=p3.pk, dias_vencimento=15, categoria=cat_vendas, usuario=vendedor)
                 pedido_cancelar(empresa=empresa, pedido_id=p3.pk, motivo='Cliente desistiu da compra', usuario=vendedor)
                 resumo['pedidos'] += 1
+            else:
+                _atualizar_datas_pedido(p3_existente, data_pv3, dias_vencimento=15)
 
-            if not _pedido_existe('[DEMO-PV-004]'):
+            p4_existente = _obter_pedido('[DEMO-PV-004]')
+            if p4_existente is None:
                 p4 = pedido_criar(
                     empresa=empresa,
                     cliente=clientes['20030040094'],
@@ -536,6 +628,8 @@ class Command(BaseCommand):
                 item_adicionar(empresa=empresa, pedido_id=p4.pk, produto=produtos['SAB-1KG'], quantidade=Decimal('2.000'), usuario=vendedor)
                 item_adicionar(empresa=empresa, pedido_id=p4.pk, produto=produtos['FEJ-1KG'], quantidade=Decimal('3.000'), usuario=vendedor)
                 resumo['pedidos'] += 1
+            else:
+                _atualizar_datas_pedido(p4_existente, hoje)
 
         self.stdout.write(
             self.style.SUCCESS(
@@ -548,7 +642,7 @@ class Command(BaseCommand):
             f"clientes={resumo['clientes']}, fornecedores={resumo['fornecedores']}, "
             f"produtos={resumo['produtos']}, movimentações={resumo['movimentacoes']}, "
             f"categorias={resumo['categorias']}, lançamentos={resumo['lancamentos']}, "
-            f"pedidos={resumo['pedidos']}."
+            f"pedidos={resumo['pedidos']}, datas_atualizadas={resumo['datas_atualizadas']}."
         )
         self.stdout.write('Usuários de demonstração:')
         for dados in DEMO_USUARIOS:

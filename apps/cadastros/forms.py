@@ -26,6 +26,11 @@ CAMPOS_PESSOA_FORM = [
 
 
 class _PessoaFormBase(forms.ModelForm):
+    def __init__(self, *args, empresa=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if empresa is not None:
+            self.instance.empresa = empresa
+
     def clean(self):
         cleaned_data = super().clean()
         tipo = cleaned_data.get('tipo_pessoa')
@@ -70,6 +75,11 @@ class FornecedorForm(_PessoaFormBase):
 
 
 class ProdutoForm(forms.ModelForm):
+    def __init__(self, *args, empresa=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if empresa is not None:
+            self.instance.empresa = empresa
+
     class Meta:
         model = Produto
         fields = [

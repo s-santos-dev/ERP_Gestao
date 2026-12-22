@@ -152,7 +152,7 @@ def test_modelos_globais_permitem_empresa_nula_e_negocio_impoem_obrigatoriedade(
 
 
 @pytest.mark.django_db
-def test_seed_demo_cria_dados_realistas_e_idempotente(monkeypatch):
+def test_seed_demo_cria_dados_realistas_e_idempotente(settings, monkeypatch):
     from io import StringIO
 
     from django.core.management import call_command
@@ -160,12 +160,14 @@ def test_seed_demo_cria_dados_realistas_e_idempotente(monkeypatch):
     from apps.estoque.selectors import saldo_resumo
     from apps.vendas.models import PedidoVenda
 
+    settings.DEBUG = True
     monkeypatch.setenv("DEMO_PASSWORD", "senha-demo-teste-temporaria-123")
     out1 = StringIO()
     call_command("seed_demo", stdout=out1)
 
     empresa = Empresa.objects.get(cnpj="10203040000194")
     assert empresa.nome_fantasia == "Mercadinho Exemplo"
+    assert empresa.modulo_compras is False
 
     contagens_1 = {
         "usuarios": Usuario.objects.filter(empresa=empresa).count(),
@@ -222,11 +224,12 @@ def test_seed_demo_cria_dados_realistas_e_idempotente(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_seed_demo_gera_senha_quando_env_ausente_sem_sobrescrever(monkeypatch):
+def test_seed_demo_gera_senha_quando_env_ausente_sem_sobrescrever(settings, monkeypatch):
     from io import StringIO
 
     from django.core.management import call_command
 
+    settings.DEBUG = True
     monkeypatch.delenv("DEMO_PASSWORD", raising=False)
     out1 = StringIO()
     call_command("seed_demo", stdout=out1)
@@ -243,3 +246,101 @@ def test_seed_demo_gera_senha_quando_env_ausente_sem_sobrescrever(monkeypatch):
     assert "Senha gerada" not in out2.getvalue()
     admin.refresh_from_db()
     assert admin.check_password(senha_gerada)
+
+
+@pytest.mark.django_db
+def test_seed_demo_trava_debug_false_e_aceita_flag_permitir_demo(settings, monkeypatch):
+    from io import StringIO
+
+    from django.core.management import CommandError, call_command
+
+    settings.DEBUG = False
+    monkeypatch.setenv("DEMO_PASSWORD", "senha-demo-teste-temporaria-456")
+
+    with pytest.raises(CommandError, match="--permitir-demo"):
+        call_command("seed_demo", stdout=StringIO())
+    assert not Empresa.objects.filter(cnpj="10203040000194").exists()
+
+    call_command("seed_demo", permitir_demo=True, stdout=StringIO())
+    empresa = Empresa.objects.get(cnpj="10203040000194")
+    assert empresa.modulo_compras is False
+
+
+@pytest.mark.django_db
+def test_seed_demo_rejeita_usuario_demo_de_outra_empresa(settings, monkeypatch):
+    from io import StringIO
+
+    from django.core.management import CommandError, call_command
+
+    settings.DEBUG = True
+    outra_empresa = Empresa.objects.create(nome="Outra Ltda", cnpj="99888777000166")
+    usuario_alheio = Usuario.objects.create_user(
+        email="admin@mercadinhoexemplo.test",
+        nome="Usuario Alheio",
+        password="senha-outra-empresa-123",
+        empresa=outra_empresa,
+    )
+    monkeypatch.setenv("DEMO_PASSWORD", "senha-demo-teste-temporaria-789")
+
+    with pytest.raises(CommandError, match="Conflito de tenant"):
+        call_command("seed_demo", stdout=StringIO())
+
+    usuario_alheio.refresh_from_db()
+    assert usuario_alheio.empresa_id == outra_empresa.id
+    assert not Empresa.objects.filter(cnpj="10203040000194").exists()
+
+
+@pytest.mark.django_db
+def test_seed_demo_refresca_datas_relativas_em_reexecucao(settings, monkeypatch):
+    from datetime import timedelta
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    from apps.vendas.models import PedidoVenda
+
+    settings.DEBUG = True
+    hoje = date.today()
+    monkeypatch.setenv("DEMO_PASSWORD", "senha-demo-teste-temporaria-321")
+    call_command("seed_demo", stdout=StringIO())
+
+    empresa = Empresa.objects.get(cnpj="10203040000194")
+    lanc_pag = Lancamento.objects.para_empresa(empresa).get(documento="DEMO-PAG-001")
+    pedido_1 = PedidoVenda.objects.para_empresa(empresa).get(
+        observacoes__contains="[DEMO-PV-001]"
+    )
+    lanc_pv1 = pedido_1.lancamento_receber
+    baixa_pv1 = lanc_pv1.baixas.first()
+
+    # Simula envelhecimento de 60 dias
+    Lancamento.objects.filter(pk=lanc_pag.pk).update(
+        data_emissao=hoje - timedelta(days=75),
+        data_vencimento=hoje - timedelta(days=65),
+    )
+    PedidoVenda.objects.filter(pk=pedido_1.pk).update(
+        data_pedido=hoje - timedelta(days=63),
+    )
+    Lancamento.objects.filter(pk=lanc_pv1.pk).update(
+        data_emissao=hoje - timedelta(days=63),
+        data_vencimento=hoje - timedelta(days=63),
+    )
+    BaixaFinanceira.objects.filter(pk=baixa_pv1.pk).update(
+        data_baixa=hoje - timedelta(days=62),
+    )
+
+    out = StringIO()
+    call_command("seed_demo", stdout=out)
+    assert "datas_atualizadas=" in out.getvalue()
+
+    lanc_pag.refresh_from_db()
+    pedido_1.refresh_from_db()
+    lanc_pv1.refresh_from_db()
+    baixa_pv1.refresh_from_db()
+
+    assert lanc_pag.data_emissao == hoje - timedelta(days=15)
+    assert lanc_pag.data_vencimento == hoje - timedelta(days=5)
+    assert pedido_1.data_pedido == hoje - timedelta(days=3)
+    assert lanc_pv1.data_emissao == hoje - timedelta(days=3)
+    assert lanc_pv1.data_vencimento == hoje - timedelta(days=3)
+    assert baixa_pv1.data_baixa == hoje - timedelta(days=2)
+    assert PedidoVenda.objects.para_empresa(empresa).count() == 4

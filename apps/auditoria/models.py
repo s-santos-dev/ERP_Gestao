@@ -29,6 +29,7 @@ class LogAuditoria(models.Model):
     ACAO_CHOICES = [
         ('CRIAR', 'Criar'),
         ('ATUALIZAR', 'Atualizar'),
+        ('DESATIVAR', 'Desativar'),
         ('DELETAR', 'Deletar'),
         ('LOGIN', 'Login'),
         ('LOGOUT', 'Logout'),

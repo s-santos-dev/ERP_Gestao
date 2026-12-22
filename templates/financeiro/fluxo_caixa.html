@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+
+{% block title %}Fluxo de Caixa - ERP Gestão{% endblock %}
+
+{% block content %}
+<h2 class="mb-4"><i class="bi bi-graph-up"></i> Fluxo de Caixa</h2>
+<div class="card shadow-sm mb-3">
+    <div class="card-body">
+        <form method="get" class="row g-2">
+            <div class="col-md-3">{{ form.inicio }}</div>
+            <div class="col-md-3">{{ form.fim }}</div>
+            <div class="col-auto"><button type="submit" class="btn btn-outline-primary">Filtrar</button></div>
+        </form>
+    </div>
+</div>
+<div class="card shadow-sm">
+    <div class="card-body">
+        <p class="text-muted">Período: {{ fluxo.inicio|date:"d/m/Y" }} a {{ fluxo.fim|date:"d/m/Y" }}</p>
+        <table class="table">
+            <thead><tr><th></th><th>Previsto</th><th>Realizado</th></tr></thead>
+            <tbody>
+                <tr><td>Receitas</td><td>R$ {{ fluxo.receitas.previsto }}</td><td>R$ {{ fluxo.receitas.realizado }}</td></tr>
+                <tr><td>Despesas</td><td>R$ {{ fluxo.despesas.previsto }}</td><td>R$ {{ fluxo.despesas.realizado }}</td></tr>
+                <tr class="fw-bold"><td>Saldo</td><td>R$ {{ fluxo.saldo_previsto }}</td><td>R$ {{ fluxo.saldo_realizado }}</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

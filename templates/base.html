@@ -65,9 +65,13 @@
                 <a href="#" class="text-white text-decoration-none py-2 px-2 rounded-1">
                     <i class="bi bi-people me-2"></i> Usuários
                 </a>
-                <a href="#" class="text-white text-decoration-none py-2 px-2 rounded-1">
-                    <i class="bi bi-cash-stack me-2"></i> Financeiro
-                </a>
+                {% if user.empresa and user.empresa.modulo_financeiro %}
+                    {% if user.is_superuser or user.pode_ver_financeiro %}
+                    <a href="{% url 'financeiro:pagar_lista' %}" class="text-white text-decoration-none py-2 px-2 rounded-1">
+                        <i class="bi bi-cash-stack me-2"></i> Financeiro
+                    </a>
+                    {% endif %}
+                {% endif %}
             </div>
 
             <form method="post" action="{% url 'usuarios:logout' %}" class="mt-4">

@@ -40,6 +40,7 @@ LOCAL_APPS = [
     'apps.usuarios',       # Usuários customizados
     'apps.auditoria',      # Logs de auditoria
     'apps.cadastros',      # Cadastros base: clientes, fornecedores e produtos
+    'apps.financeiro',     # Financeiro: contas a pagar/receber, baixas e fluxo de caixa
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS

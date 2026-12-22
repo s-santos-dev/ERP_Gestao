@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ titulo }} - ERP Gestão{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2><i class="bi bi-cash-stack"></i> {{ titulo }}</h2>
+    <a href="{% url rota_criar %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> Nova</a>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body">
+        <form method="get" class="row g-2 mb-3">
+            <div class="col-md-4">
+                <select name="status" class="form-select">
+                    <option value="">Todos os status</option>
+                    {% for valor, rotulo in status_choices %}
+                    <option value="{{ valor }}" {% if valor == status %}selected{% endif %}>{{ rotulo }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-auto">
+                <button type="submit" class="btn btn-outline-primary"><i class="bi bi-funnel"></i> Filtrar</button>
+            </div>
+        </form>
+
+        <table class="table table-hover">
+            <thead>
+                <tr>
+                    <th>Descrição</th><th>Categoria</th><th>Vencimento</th>
+                    <th>Valor</th><th>Baixado</th><th>Status</th><th>Ações</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for l in lancamentos %}
+                <tr>
+                    <td>{{ l.descricao }}</td>
+                    <td>{{ l.categoria.nome }}</td>
+                    <td>{{ l.data_vencimento|date:"d/m/Y" }}{% if l.vencida %} <span class="badge bg-danger">Vencida</span>{% endif %}</td>
+                    <td>R$ {{ l.valor }}</td>
+                    <td>R$ {{ l.valor_baixado }}</td>
+                    <td>{{ l.status_rotulo }}</td>
+                    <td>
+                        {% if l.status == 'aberta' or l.status == 'parcial' %}
+                        <a href="{% url 'financeiro:baixar' l.id %}" class="btn btn-sm btn-outline-success"><i class="bi bi-check2-circle"></i> Baixar</a>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="7" class="text-center text-muted py-4">Nenhum lançamento encontrado.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

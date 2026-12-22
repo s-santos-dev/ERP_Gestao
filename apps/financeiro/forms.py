@@ -84,6 +84,20 @@ class BaixaForm(forms.Form):
     )
 
 
+class CancelamentoForm(forms.Form):
+    motivo = forms.CharField(
+        required=False,
+        max_length=500,
+        label='Motivo do cancelamento (opcional)',
+        widget=forms.Textarea(
+            attrs={
+                'rows': 2,
+                'placeholder': 'Informe o motivo do cancelamento, se desejar.',
+            }
+        ),
+    )
+
+
 class PeriodoForm(forms.Form):
     inicio = forms.DateField(widget=forms.DateInput(attrs={'type': 'date'}))
     fim = forms.DateField(widget=forms.DateInput(attrs={'type': 'date'}))

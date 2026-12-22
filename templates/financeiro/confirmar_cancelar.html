@@ -1,0 +1,39 @@
+{% extends 'base.html' %}
+{% load crispy_forms_tags %}
+
+{% block title %}Confirmar cancelamento - ERP Gestão{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card shadow-sm">
+            <div class="card-header">
+                <h4 class="mb-0"><i class="bi bi-x-circle text-danger"></i> Cancelar Lançamento</h4>
+            </div>
+            <div class="card-body">
+                <p>
+                    Tem certeza que deseja cancelar o lançamento
+                    <strong>{{ lancamento.descricao }}</strong>
+                    ({{ lancamento.get_tipo_display }}, valor <strong>R$ {{ lancamento.valor }}</strong>,
+                    vencimento {{ lancamento.data_vencimento|date:"d/m/Y" }})?
+                </p>
+                <p class="text-muted small">
+                    Esta ação altera o status do lançamento para <strong>Cancelada</strong> e o retira das previsões de fluxo de caixa.
+                </p>
+                <form method="post" novalidate>
+                    {% csrf_token %}
+                    {{ form|crispy }}
+                    <div class="d-flex gap-2 mt-4">
+                        <button type="submit" class="btn btn-danger">
+                            <i class="bi bi-x-circle"></i> Confirmar cancelamento
+                        </button>
+                        <a href="{% url voltar_url %}" class="btn btn-outline-secondary">
+                            <i class="bi bi-arrow-left"></i> Voltar
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

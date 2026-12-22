@@ -7,7 +7,13 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404
 from django.shortcuts import redirect, render
 
-from .forms import BaixaForm, CategoriaForm, LancamentoForm, PeriodoForm
+from .forms import (
+    BaixaForm,
+    CancelamentoForm,
+    CategoriaForm,
+    LancamentoForm,
+    PeriodoForm,
+)
 from .models import Lancamento
 from .selectors import (
     categoria_listar,
@@ -15,7 +21,12 @@ from .selectors import (
     lancamento_listar,
     lancamento_obter_por_id,
 )
-from .services import categoria_criar, lancamento_baixar, lancamento_criar
+from .services import (
+    categoria_criar,
+    lancamento_baixar,
+    lancamento_cancelar,
+    lancamento_criar,
+)
 
 
 def requer_modulo(campo_modulo: str, campo_permissao: str):
@@ -162,6 +173,41 @@ def baixar_view(request, pk):
             'form': form,
             'titulo': f'Baixar: {lancamento.descricao} (saldo {lancamento.saldo})',
             'icone': 'bi-check2-circle',
+            'voltar_url': rota,
+            'empresa': empresa,
+        },
+    )
+
+
+@requer_modulo('modulo_financeiro', 'pode_ver_financeiro')
+def cancelar_view(request, pk):
+    empresa = request.user.empresa
+    lancamento = lancamento_obter_por_id(empresa, pk)
+    if lancamento is None:
+        raise Http404('Lançamento não encontrado.')
+    rota = ROTAS_LISTA[lancamento.tipo]
+    if request.method == 'POST':
+        form = CancelamentoForm(request.POST)
+        if form.is_valid():
+            try:
+                lancamento_cancelar(
+                    empresa=empresa,
+                    lancamento_id=lancamento.pk,
+                    motivo=form.cleaned_data.get('motivo', ''),
+                    usuario=request.user,
+                )
+                messages.success(request, 'Lançamento cancelado com sucesso!')
+                return redirect(rota)
+            except ValidationError as exc:
+                messages.error(request, _mensagem_erro(exc))
+    else:
+        form = CancelamentoForm()
+    return render(
+        request,
+        'financeiro/confirmar_cancelar.html',
+        {
+            'lancamento': lancamento,
+            'form': form,
             'voltar_url': rota,
             'empresa': empresa,
         },

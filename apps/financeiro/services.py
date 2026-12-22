@@ -1,5 +1,5 @@
 """
-Service Layer - Regras de negócio do Financeiro (criação e baixas).
+Service Layer - Regras de negócio do Financeiro (criação, baixas e cancelamento).
 """
 
 from datetime import date
@@ -132,47 +132,69 @@ def lancamento_baixar(
 
 
 def lancamento_cancelar(
-    *, empresa, lancamento_id, motivo: str = '', usuario=None
+    *,
+    empresa,
+    lancamento_id,
+    motivo: str = '',
+    usuario=None,
 ) -> Lancamento:
     """
-    Cancela um lançamento aberto e sem baixas de forma atômica.
+    Cancela um lançamento financeiro em aberto de forma atômica.
 
-    A linha é bloqueada (select_for_update) e filtrada por empresa para
-    impedir cancelamento cruzado entre tenants ou corrida com uma baixa.
+    Regras de negócio:
+    - Exige ``empresa`` válida e restringe a busca ao tenant informado
+      (``para_empresa(empresa)`` com ``select_for_update()``), impedindo
+      cancelamento cruzado entre empresas e condição de corrida com baixas.
+    - NÃO permite cancelar lançamento que já possua qualquer baixa registrada
+      (nem parcial nem total: ``valor_baixado > 0``, ``baixas.exists()`` ou
+      status ``parcial``/``paga``), levantando ``ValidationError``.
+    - NÃO permite cancelar lançamento já cancelado (``status == 'cancelada'``),
+      levantando ``ValidationError``.
+    - Muda ``status`` para ``cancelada`` e registra o ``motivo`` opcional no
+      campo existente ``observacoes`` (sem criar coluna nova).
     """
     _exigir_empresa(empresa)
     if usuario is not None and getattr(usuario, 'empresa_id', None) != empresa.id:
         raise ValidationError('O usuário informado não pertence à empresa informada.')
-
-    motivo_limpo = (motivo or '').strip()
+    pk = (
+        lancamento_id.pk
+        if isinstance(lancamento_id, Lancamento)
+        else lancamento_id
+    )
 
     with transaction.atomic():
         lancamento = (
             Lancamento.objects.para_empresa(empresa)
             .select_for_update()
-            .filter(pk=lancamento_id, ativo=True)
+            .filter(pk=pk, ativo=True)
             .first()
         )
         if lancamento is None:
             raise ValidationError('Lançamento não encontrado.')
         if lancamento.status == Lancamento.STATUS_CANCELADA:
-            raise ValidationError('Lançamento já está cancelado.')
+            raise ValidationError('Este lançamento já está cancelado.')
         if (
             lancamento.valor_baixado > Decimal('0.00')
-            or lancamento.baixas.filter(ativo=True).exists()
+            or lancamento.status in (Lancamento.STATUS_PARCIAL, Lancamento.STATUS_PAGA)
+            or lancamento.baixas.exists()
         ):
             raise ValidationError(
-                'Não é possível cancelar lançamento que já possui baixa registrada.'
+                'Não é permitido cancelar lançamento que já possui baixa registrada.'
             )
         if lancamento.status != Lancamento.STATUS_ABERTA:
             raise ValidationError(
-                'Somente lançamentos abertos e sem baixas podem ser cancelados.'
+                'Somente lançamentos em aberto e sem baixas podem ser cancelados.'
             )
 
-        lancamento.status = Lancamento.STATUS_CANCELADA
+        motivo_limpo = (motivo or '').strip()
         if motivo_limpo:
-            prefixo = f'{lancamento.observacoes}\n' if lancamento.observacoes else ''
-            lancamento.observacoes = f'{prefixo}Cancelado: {motivo_limpo}'
+            nota = f'Cancelamento: {motivo_limpo}'
+            lancamento.observacoes = (
+                f'{lancamento.observacoes}\n{nota}'
+                if lancamento.observacoes
+                else nota
+            )
+        lancamento.status = Lancamento.STATUS_CANCELADA
         lancamento.atualizado_por = usuario
         lancamento.save()
     return lancamento

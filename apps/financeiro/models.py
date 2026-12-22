@@ -214,6 +214,10 @@ class Lancamento(BaseModel, AuditavelMixin):
             _validar_decimal('valor_baixado', self.valor_baixado)
             if self.valor_baixado > self.valor:
                 erros['valor_baixado'] = 'Valor baixado não pode exceder o valor.'
+            if self.status == self.STATUS_CANCELADA and self.valor_baixado > ZERO:
+                erros['status'] = (
+                    'Não é permitido cancelar lançamento que já possui baixa registrada.'
+                )
             if self.categoria_id and self.categoria.empresa_id != self.empresa_id:
                 erros['categoria'] = 'Categoria pertence a outra empresa.'
             elif self.categoria_id:

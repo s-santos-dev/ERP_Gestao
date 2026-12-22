@@ -360,3 +360,186 @@ def test_lancamento_cancelar_rejeita_com_baixa_e_outro_tenant(cenario):
 
     conta_a.refresh_from_db()
     assert conta_a.status == Lancamento.STATUS_ABERTA
+def test_cancelar_lancamento_aberto_com_e_sem_motivo(cenario):
+    a, _, user_a, _ = cenario
+    conta = _conta(
+        a,
+        valor='250.00',
+        descricao='Serviço cancelável',
+        venc=HOJE - timedelta(days=2),
+        observacoes='Observação original',
+    )
+    assert conta.vencida is True
+
+    cancelada = lancamento_cancelar(
+        empresa=a,
+        lancamento_id=conta.pk,
+        motivo='Duplicidade de cobrança',
+        usuario=user_a,
+    )
+    conta.refresh_from_db()
+    assert cancelada.pk == conta.pk
+    assert conta.status == Lancamento.STATUS_CANCELADA
+    assert conta.atualizado_por == user_a
+    assert 'Observação original' in conta.observacoes
+    assert 'Cancelamento: Duplicidade de cobrança' in conta.observacoes
+    assert conta.vencida is False
+    assert not lancamentos_vencidos(a).filter(pk=conta.pk).exists()
+
+    # Fluxo de caixa previsto exclui lançamento cancelado
+    fluxo = fluxo_caixa(a, HOJE - timedelta(days=5), HOJE + timedelta(days=5))
+    assert fluxo['despesas']['previsto'] == Decimal('0.00')
+
+    # Lançamento cancelado não pode receber baixa posteriormente
+    with pytest.raises(ValidationError):
+        lancamento_baixar(empresa=a, lancamento_id=conta.pk, valor=Decimal('50.00'))
+
+    # Cancelamento sem motivo mantém observacoes vazia quando não havia texto
+    conta_sem_obs = _conta(a, valor='100.00', descricao='Sem motivo')
+    lancamento_cancelar(empresa=a, lancamento_id=conta_sem_obs.pk, usuario=user_a)
+    conta_sem_obs.refresh_from_db()
+    assert conta_sem_obs.status == Lancamento.STATUS_CANCELADA
+    assert conta_sem_obs.observacoes == ''
+
+
+@pytest.mark.django_db
+def test_cancelar_recusa_com_baixa_parcial_ou_total(cenario):
+    a, _, user_a, _ = cenario
+    conta = _conta(a, valor='100.00')
+    lancamento_baixar(
+        empresa=a,
+        lancamento_id=conta.pk,
+        valor=Decimal('30.00'),
+        forma_pagamento='pix',
+        usuario=user_a,
+    )
+
+    with pytest.raises(ValidationError, match='baixa registrada'):
+        lancamento_cancelar(
+            empresa=a,
+            lancamento_id=conta.pk,
+            motivo='Tentativa após baixa parcial',
+            usuario=user_a,
+        )
+    conta.refresh_from_db()
+    assert conta.status == Lancamento.STATUS_PARCIAL
+    assert conta.valor_baixado == Decimal('30.00')
+    assert conta.observacoes == ''
+
+    # Também recusa após quitação total
+    lancamento_baixar(
+        empresa=a,
+        lancamento_id=conta.pk,
+        valor=Decimal('70.00'),
+        forma_pagamento='pix',
+        usuario=user_a,
+    )
+    with pytest.raises(ValidationError, match='baixa registrada'):
+        lancamento_cancelar(empresa=a, lancamento_id=conta.pk, usuario=user_a)
+    conta.refresh_from_db()
+    assert conta.status == Lancamento.STATUS_PAGA
+
+
+@pytest.mark.django_db
+def test_cancelar_recusa_ja_cancelado(cenario):
+    a, _, user_a, _ = cenario
+    conta = _conta(a, valor='100.00')
+    lancamento_cancelar(empresa=a, lancamento_id=conta.pk, usuario=user_a)
+
+    with pytest.raises(ValidationError, match='já está cancelado'):
+        lancamento_cancelar(empresa=a, lancamento_id=conta.pk, usuario=user_a)
+    conta.refresh_from_db()
+    assert conta.status == Lancamento.STATUS_CANCELADA
+
+
+@pytest.mark.django_db
+def test_cancelar_recusa_outra_empresa_service_e_view(client, cenario):
+    a, b, user_a, user_b = cenario
+    conta_b = _conta(b, valor='150.00', descricao='Conta Empresa B')
+
+    with pytest.raises(ValidationError, match='não encontrado'):
+        lancamento_cancelar(
+            empresa=a,
+            lancamento_id=conta_b.pk,
+            motivo='Tentativa cross-tenant',
+            usuario=user_a,
+        )
+    with pytest.raises(ValidationError, match='Empresa é obrigatória'):
+        lancamento_cancelar(empresa=None, lancamento_id=conta_b.pk)
+
+    url_cancelar_b = reverse('financeiro:cancelar', args=[conta_b.pk])
+    client.force_login(user_a)
+    assert client.get(url_cancelar_b).status_code == 404
+    assert client.post(url_cancelar_b, {'motivo': 'Invasão'}).status_code == 404
+
+    conta_b.refresh_from_db()
+    assert conta_b.status == Lancamento.STATUS_ABERTA
+    assert conta_b.atualizado_por != user_a
+
+
+@pytest.mark.django_db
+def test_view_cancelar_fluxo_confirmacao_e_listagem(client, cenario):
+    a, _, user_a, _ = cenario
+    conta = _conta(a, valor='120.00', descricao='Internet Escritório')
+    url_cancelar = reverse('financeiro:cancelar', args=[conta.pk])
+    url_lista = reverse('financeiro:pagar_lista')
+
+    client.force_login(user_a)
+    html_lista = client.get(url_lista).content.decode()
+    assert url_cancelar in html_lista
+
+    resp_get = client.get(url_cancelar)
+    assert resp_get.status_code == 200
+    assert 'Internet Escritório' in resp_get.content.decode()
+
+    resp_post = client.post(url_cancelar, {'motivo': 'Contrato encerrado'})
+    assert resp_post.status_code == 302
+    assert resp_post.url == url_lista
+
+    conta.refresh_from_db()
+    assert conta.status == Lancamento.STATUS_CANCELADA
+    assert 'Cancelamento: Contrato encerrado' in conta.observacoes
+
+    # Botão de cancelar não aparece mais para lançamento cancelado nem parcial
+    conta_parcial = _conta(a, valor='90.00', descricao='Conta Parcial')
+    lancamento_baixar(empresa=a, lancamento_id=conta_parcial.pk, valor=Decimal('20.00'))
+    url_cancelar_parcial = reverse('financeiro:cancelar', args=[conta_parcial.pk])
+
+    html_pos = client.get(url_lista).content.decode()
+    assert url_cancelar not in html_pos
+    assert url_cancelar_parcial not in html_pos
+
+    # POST direto na view para lançamento com baixa parcial não cancela
+    resp_recusa = client.post(url_cancelar_parcial, {'motivo': 'Forçar'})
+    assert resp_recusa.status_code == 200
+    conta_parcial.refresh_from_db()
+    assert conta_parcial.status == Lancamento.STATUS_PARCIAL
+
+
+@pytest.mark.django_db
+def test_cancelar_view_exige_login_modulo_e_permissao_403(client, cenario):
+    a, _, user_a, _ = cenario
+    conta = _conta(a, valor='100.00')
+    url = reverse('financeiro:cancelar', args=[conta.pk])
+
+    # Não autenticado -> redireciona para login
+    assert client.get(url).status_code == 302
+    assert client.post(url).status_code == 302
+
+    # Sem permissão pode_ver_financeiro -> 403 em GET e POST
+    user_a.pode_ver_financeiro = False
+    user_a.save()
+    client.force_login(user_a)
+    assert client.get(url).status_code == 403
+    assert client.post(url).status_code == 403
+
+    # Com permissão, mas módulo desativado na empresa -> 403 em GET e POST
+    user_a.pode_ver_financeiro = True
+    user_a.save()
+    a.modulo_financeiro = False
+    a.save()
+    assert client.get(url).status_code == 403
+    assert client.post(url).status_code == 403
+
+    conta.refresh_from_db()
+    assert conta.status == Lancamento.STATUS_ABERTA

@@ -44,6 +44,9 @@
                         {% if l.status == 'aberta' or l.status == 'parcial' %}
                         <a href="{% url 'financeiro:baixar' l.id %}" class="btn btn-sm btn-outline-success"><i class="bi bi-check2-circle"></i> Baixar</a>
                         {% endif %}
+                        {% if l.status == 'aberta' and not l.valor_baixado %}
+                        <a href="{% url 'financeiro:cancelar' l.id %}" class="btn btn-sm btn-outline-danger"><i class="bi bi-x-circle"></i> Cancelar</a>
+                        {% endif %}
                     </td>
                 </tr>
                 {% empty %}

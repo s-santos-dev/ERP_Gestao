@@ -136,7 +136,7 @@ ERP_Gestao/
 8. **Rode o script de carga de dados**
 
     ```bash
-    python script/empresas_seed.py
+    python scripts/empresas_seed.py
     ```
 
 9. **Rode o servidor de desenvolvimento**

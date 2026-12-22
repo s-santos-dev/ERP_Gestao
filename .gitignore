@@ -4,12 +4,14 @@ __pycache__/
 *$py.class
 *.so
 .Python
+.venv/
 venv/
 env/
 ENV/
 
 # Django
 *.log
+logs/
 local_settings.py
 db.sqlite3
 db_dev.sqlite3

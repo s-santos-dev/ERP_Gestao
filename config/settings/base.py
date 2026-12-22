@@ -40,6 +40,7 @@ LOCAL_APPS = [
     'apps.usuarios',       # Usuários customizados
     'apps.auditoria',      # Logs de auditoria
     'apps.cadastros',      # Cadastros base: clientes, fornecedores e produtos
+    'apps.estoque',        # Estoque: saldo, movimentações e custo médio
     'apps.financeiro',     # Financeiro: contas a pagar/receber, baixas e fluxo de caixa
 ]
 

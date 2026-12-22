@@ -1,0 +1,105 @@
+{% extends 'base.html' %}
+
+{% block title %}Estoque - ERP Gestão{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2><i class="bi bi-boxes"></i> Saldos de Estoque</h2>
+    <div class="d-flex gap-2">
+        <a href="{% url 'estoque:movimentacao_lista' %}" class="btn btn-outline-secondary">
+            <i class="bi bi-clock-history"></i> Histórico
+        </a>
+        <a href="{% url 'estoque:movimentacao_criar' %}" class="btn btn-primary">
+            <i class="bi bi-plus-lg"></i> Nova Movimentação
+        </a>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <div class="text-muted small">Produtos com saldo</div>
+                <div class="fs-3 fw-bold">{{ resumo.total_produtos_com_saldo }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <div class="text-muted small">Valor total em estoque</div>
+                <div class="fs-3 fw-bold">R$ {{ resumo.valor_total_estoque }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card shadow-sm h-100 {% if resumo.abaixo_ou_no_minimo %}border-warning{% endif %}">
+            <div class="card-body">
+                <div class="text-muted small">No mínimo ou abaixo</div>
+                <div class="fs-3 fw-bold {% if resumo.abaixo_ou_no_minimo %}text-danger{% endif %}">
+                    {{ resumo.abaixo_ou_no_minimo }}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body">
+        <form method="get" class="row g-2 mb-3">
+            <div class="col-md-6">
+                <input type="text" name="q" value="{{ busca }}" class="form-control" placeholder="Buscar por código ou nome do produto">
+            </div>
+            <div class="col-auto">
+                <button type="submit" class="btn btn-outline-primary">
+                    <i class="bi bi-search"></i> Buscar
+                </button>
+                {% if busca %}
+                <a href="{% url 'estoque:saldo_lista' %}" class="btn btn-outline-secondary">Limpar</a>
+                {% endif %}
+            </div>
+        </form>
+
+        <table class="table table-hover">
+            <thead>
+                <tr>
+                    <th>Produto</th>
+                    <th>Unidade</th>
+                    <th>Qtd. Atual</th>
+                    <th>Est. Mínimo</th>
+                    <th>Custo Médio</th>
+                    <th>Valor em Estoque</th>
+                    <th>Situação</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for saldo in saldos %}
+                <tr class="{% if saldo.abaixo_ou_no_minimo %}table-warning{% endif %}">
+                    <td>
+                        <strong>{{ saldo.produto.codigo }}</strong> — {{ saldo.produto.nome }}
+                    </td>
+                    <td>{{ saldo.produto.unidade_medida }}</td>
+                    <td>{{ saldo.quantidade_atual }}</td>
+                    <td>{{ saldo.produto.estoque_minimo }}</td>
+                    <td>R$ {{ saldo.custo_medio }}</td>
+                    <td>R$ {{ saldo.valor_estoque }}</td>
+                    <td>
+                        {% if saldo.abaixo_ou_no_minimo %}
+                            <span class="badge bg-danger">Abaixo/no mínimo</span>
+                        {% else %}
+                            <span class="badge bg-success">Normal</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="7" class="text-center text-muted py-4">
+                        Nenhum saldo de estoque registrado.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

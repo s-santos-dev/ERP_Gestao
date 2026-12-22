@@ -167,6 +167,13 @@ O app `apps/cadastros` implementa os cadastros base multi-tenant, sempre isolado
 - **Produtos** (`/cadastros/produtos/importar/`): colunas obrigatórias `codigo`, `nome`, `preco_venda`. Opcionais: `descricao`, `unidade_medida` (padrão `UN`), `preco_custo`, `estoque_minimo`, `ativo`.
 - Aceita arquivos `.csv` (UTF-8 ou Latin-1, delimitador `,` ou `;`, máx. 5 MB), com validação linha a linha e relatório de erros sem importar linhas inválidas.
 
+## Estoque (Fase 2)
+
+O app `apps/estoque` controla o saldo por empresa + produto, histórico imutável de movimentações, custo médio ponderado e alerta de estoque mínimo, protegido por `modulo_estoque` e `pode_gerenciar_estoque` (ou superusuário, retornando HTTP 403 caso contrário):
+
+- **Saldos** (`/estoque/`): resumo no topo (produtos com saldo, valor total em estoque e itens no mínimo ou abaixo), busca por código/nome e destaque visual quando `quantidade_atual <= estoque_minimo`. Atualizado apenas via service em transação atômica.
+- **Movimentações** (`/estoque/movimentacoes/` e `/estoque/movimentacoes/nova/`): registros imutáveis de `ENTRADA` (exige `custo_unitario` e recalcula o custo médio ponderado), `SAIDA` (recusa saldo negativo e mantém o custo médio), `AJUSTE_POSITIVO` e `AJUSTE_NEGATIVO` (exigem `motivo`; ajuste negativo recusa saldo negativo). Todas as quantidades e custos usam exclusivamente `Decimal`.
+
 ## Colaboradores
 
 Este projeto é fruto do trabalho em equipe de:

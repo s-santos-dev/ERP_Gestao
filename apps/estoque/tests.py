@@ -442,3 +442,267 @@ def test_alerta_minimo_filtros_e_controle_acesso(client, ambiente_estoque):
     assert client.get(reverse('estoque:saldo_lista')).status_code == 403
     assert client.get(reverse('estoque:movimentacao_lista')).status_code == 403
     assert client.get(reverse('estoque:movimentacao_criar')).status_code == 403
+
+
+@pytest.mark.django_db
+def test_escala_decimal_excedida_recusada(ambiente_estoque):
+    empresa_a, _, usuario_a, _, produto_a, _ = ambiente_estoque
+
+    # Quantidade com mais de 3 casas decimais
+    with pytest.raises(ValidationError, match='3 casas decimais'):
+        movimentacao_registrar(
+            empresa=empresa_a,
+            produto=produto_a,
+            tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+            quantidade='0.0004',
+            custo_unitario='1.00',
+            usuario=usuario_a,
+        )
+
+    # Custo unitário com mais de 4 casas decimais
+    with pytest.raises(ValidationError, match='4 casas decimais'):
+        movimentacao_registrar(
+            empresa=empresa_a,
+            produto=produto_a,
+            tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+            quantidade='1',
+            custo_unitario='1.23456',
+            usuario=usuario_a,
+        )
+
+    assert not MovimentacaoEstoque.objects.para_empresa(empresa_a).exists()
+    assert not SaldoEstoque.objects.para_empresa(empresa_a).exists()
+
+    # Limites exatos permitidos (3 casas na quantidade e 4 casas no custo)
+    mov = movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+        quantidade='0.001',
+        custo_unitario='1.2345',
+        usuario=usuario_a,
+    )
+    saldo = saldo_obter_por_produto(empresa_a, produto_a)
+    assert mov.quantidade == Decimal('0.001')
+    assert mov.custo_unitario == Decimal('1.2345')
+    assert saldo.quantidade_atual == Decimal('0.001')
+    assert saldo.custo_medio == Decimal('1.2345')
+
+
+@pytest.mark.django_db
+def test_ajuste_positivo_sem_custo_com_saldo_e_custo_zerados_recusado(ambiente_estoque):
+    empresa_a, _, usuario_a, _, produto_a, _ = ambiente_estoque
+
+    for custo_invalido in (None, '', '0', Decimal('0.0000')):
+        with pytest.raises(ValidationError, match='Custo unitário maior que zero'):
+            movimentacao_registrar(
+                empresa=empresa_a,
+                produto=produto_a,
+                tipo=MovimentacaoEstoque.TIPO_AJUSTE_POSITIVO,
+                quantidade='5',
+                custo_unitario=custo_invalido,
+                motivo='Achado de inventário',
+                usuario=usuario_a,
+            )
+
+    assert not MovimentacaoEstoque.objects.para_empresa(empresa_a).exists()
+    assert not SaldoEstoque.objects.para_empresa(empresa_a).exists()
+
+    # Com custo_unitario > 0, cria saldo e define custo médio
+    movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_AJUSTE_POSITIVO,
+        quantidade='5',
+        custo_unitario='6.50',
+        motivo='Contagem inicial',
+        usuario=usuario_a,
+    )
+    saldo = saldo_obter_por_produto(empresa_a, produto_a)
+    assert saldo.quantidade_atual == Decimal('5.000')
+    assert saldo.custo_medio == Decimal('6.5000')
+
+    # Com custo médio vigente > 0, ajuste positivo sem custo preserva o custo médio
+    mov_sem_custo = movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_AJUSTE_POSITIVO,
+        quantidade='3',
+        motivo='Sobra de conferência',
+        usuario=usuario_a,
+    )
+    saldo.refresh_from_db()
+    assert saldo.quantidade_atual == Decimal('8.000')
+    assert saldo.custo_medio == Decimal('6.5000')
+    assert mov_sem_custo.custo_unitario == Decimal('6.5000')
+
+
+@pytest.mark.django_db
+def test_saida_e_ajuste_negativo_ignoram_custo_informado_e_gravam_custo_medio(
+    ambiente_estoque,
+):
+    empresa_a, _, usuario_a, _, produto_a, _ = ambiente_estoque
+
+    movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+        quantidade='10',
+        custo_unitario='12.50',
+        usuario=usuario_a,
+    )
+
+    mov_saida = movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_SAIDA,
+        quantidade='3',
+        custo_unitario='999',
+        usuario=usuario_a,
+    )
+    mov_ajuste_neg = movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_AJUSTE_NEGATIVO,
+        quantidade='2',
+        custo_unitario='888.00',
+        motivo='Quebra no transporte',
+        usuario=usuario_a,
+    )
+
+    saldo = saldo_obter_por_produto(empresa_a, produto_a)
+    assert mov_saida.custo_unitario == Decimal('12.5000')
+    assert mov_ajuste_neg.custo_unitario == Decimal('12.5000')
+    assert saldo.quantidade_atual == Decimal('5.000')
+    assert saldo.custo_medio == Decimal('12.5000')
+
+
+@pytest.mark.django_db
+def test_usuario_de_outra_empresa_rejeitado(ambiente_estoque):
+    empresa_a, _, _, usuario_b, produto_a, _ = ambiente_estoque
+
+    usuario_sem_empresa = Usuario.objects.create_user(
+        email='sem_empresa_est@test.local',
+        nome='Sem Empresa',
+        password='senha-segura-test-d',
+        pode_gerenciar_estoque=True,
+    )
+
+    with pytest.raises(ValidationError, match='usuário informado'):
+        movimentacao_registrar(
+            empresa=empresa_a,
+            produto=produto_a,
+            tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+            quantidade='5',
+            custo_unitario='10.00',
+            usuario=usuario_b,
+        )
+
+    with pytest.raises(ValidationError, match='usuário informado'):
+        movimentacao_registrar(
+            empresa=empresa_a,
+            produto=produto_a,
+            tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+            quantidade='5',
+            custo_unitario='10.00',
+            usuario=usuario_sem_empresa,
+        )
+
+    assert not MovimentacaoEstoque.objects.para_empresa(empresa_a).exists()
+    assert not SaldoEstoque.objects.para_empresa(empresa_a).exists()
+
+
+@pytest.mark.django_db
+def test_saldo_inativo_reativado_ao_movimentar(ambiente_estoque):
+    empresa_a, _, usuario_a, _, produto_a, _ = ambiente_estoque
+
+    movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+        quantidade='10',
+        custo_unitario='5.00',
+        usuario=usuario_a,
+    )
+    SaldoEstoque.objects.para_empresa(empresa_a).filter(produto=produto_a).update(
+        ativo=False
+    )
+    assert not saldo_listar(empresa_a).exists()
+    assert saldo_obter_por_produto(empresa_a, produto_a) is None
+
+    # Entrada reativa o saldo
+    movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+        quantidade='5',
+        custo_unitario='5.00',
+        usuario=usuario_a,
+    )
+    saldo = saldo_obter_por_produto(empresa_a, produto_a)
+    assert saldo is not None
+    assert saldo.ativo is True
+    assert saldo.quantidade_atual == Decimal('15.000')
+    assert list(saldo_listar(empresa_a)) == [saldo]
+
+    # Saída em saldo inativo também reativa
+    SaldoEstoque.objects.para_empresa(empresa_a).filter(produto=produto_a).update(
+        ativo=False
+    )
+    movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_SAIDA,
+        quantidade='3',
+        usuario=usuario_a,
+    )
+    saldo_pos_saida = saldo_obter_por_produto(empresa_a, produto_a)
+    assert saldo_pos_saida is not None
+    assert saldo_pos_saida.ativo is True
+    assert saldo_pos_saida.quantidade_atual == Decimal('12.000')
+
+
+@pytest.mark.django_db
+def test_primeira_entrada_concorrente_trata_colisao_unique_constraint(
+    ambiente_estoque, monkeypatch
+):
+    from django.db.models import QuerySet
+
+    empresa_a, _, usuario_a, _, produto_a, _ = ambiente_estoque
+
+    # Simula que outra transação criou o saldo entre o primeiro select e o create
+    movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+        quantidade='10',
+        custo_unitario='10.00',
+        usuario=usuario_a,
+    )
+
+    first_original = QuerySet.first
+    chamadas = {'n': 0}
+
+    def first_simulando_corrida(self):
+        if self.model is SaldoEstoque and chamadas['n'] == 0:
+            chamadas['n'] += 1
+            return None
+        return first_original(self)
+
+    monkeypatch.setattr(QuerySet, 'first', first_simulando_corrida)
+
+    mov = movimentacao_registrar(
+        empresa=empresa_a,
+        produto=produto_a,
+        tipo=MovimentacaoEstoque.TIPO_ENTRADA,
+        quantidade='10',
+        custo_unitario='20.00',
+        usuario=usuario_a,
+    )
+    saldo = saldo_obter_por_produto(empresa_a, produto_a)
+    assert chamadas['n'] == 1
+    assert mov.quantidade == Decimal('10.000')
+    assert saldo.quantidade_atual == Decimal('20.000')
+    assert saldo.custo_medio == Decimal('15.0000')
+    assert SaldoEstoque.objects.para_empresa(empresa_a).count() == 1
+    assert MovimentacaoEstoque.objects.para_empresa(empresa_a).count() == 2

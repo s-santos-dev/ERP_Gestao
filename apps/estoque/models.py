@@ -7,6 +7,24 @@ from django.db import models
 from apps.core.models import AuditavelMixin, BaseModel, TenantManager
 
 
+def _validar_escala_decimal(valor: Decimal, campo: str, max_casas: int) -> None:
+    expoente = valor.normalize().as_tuple().exponent
+    if isinstance(expoente, int) and expoente < -max_casas:
+        raise ValidationError(
+            f'O campo "{campo}" aceita no máximo {max_casas} casas decimais.'
+        )
+
+
+def _validar_usuarios_da_empresa(instance) -> None:
+    for campo in ('criado_por', 'atualizado_por'):
+        if getattr(instance, f'{campo}_id', None) is not None:
+            usuario = getattr(instance, campo)
+            if usuario.empresa_id != instance.empresa_id:
+                raise ValidationError(
+                    'O usuário informado não pertence à empresa informada.'
+                )
+
+
 class SaldoEstoque(BaseModel, AuditavelMixin):
     """Saldo consolidado e custo médio por empresa + produto (atualizado via service)."""
 
@@ -76,7 +94,7 @@ class SaldoEstoque(BaseModel, AuditavelMixin):
             raise ValidationError('Produto é obrigatório.')
         if self.produto.empresa_id != self.empresa_id:
             raise ValidationError('O produto não pertence à empresa informada.')
-        for campo in ('quantidade_atual', 'custo_medio'):
+        for campo, max_casas in (('quantidade_atual', 3), ('custo_medio', 4)):
             valor = getattr(self, campo)
             if isinstance(valor, float) or isinstance(valor, bool):
                 raise ValidationError(
@@ -84,6 +102,8 @@ class SaldoEstoque(BaseModel, AuditavelMixin):
                 )
             if valor is None or valor < Decimal('0'):
                 raise ValidationError(f'O campo "{campo}" não pode ser negativo.')
+            _validar_escala_decimal(valor, campo, max_casas)
+        _validar_usuarios_da_empresa(self)
 
     def clean(self):
         super().clean()
@@ -183,6 +203,7 @@ class MovimentacaoEstoque(BaseModel, AuditavelMixin):
             raise ValidationError('Quantidade deve usar Decimal, nunca float.')
         if self.quantidade is None or self.quantidade <= Decimal('0'):
             raise ValidationError('Quantidade deve ser maior que zero.')
+        _validar_escala_decimal(self.quantidade, 'quantidade', 3)
 
         if self.custo_unitario is not None:
             if isinstance(self.custo_unitario, float) or isinstance(
@@ -191,12 +212,14 @@ class MovimentacaoEstoque(BaseModel, AuditavelMixin):
                 raise ValidationError('Custo unitário deve usar Decimal, nunca float.')
             if self.custo_unitario < Decimal('0'):
                 raise ValidationError('Custo unitário não pode ser negativo.')
+            _validar_escala_decimal(self.custo_unitario, 'custo_unitario', 4)
 
         if self.tipo == self.TIPO_ENTRADA and self.custo_unitario is None:
             raise ValidationError('Custo unitário é obrigatório em entradas.')
 
         if self.tipo in self.TIPOS_AJUSTE and not (self.motivo or '').strip():
             raise ValidationError('Motivo é obrigatório em ajustes de estoque.')
+        _validar_usuarios_da_empresa(self)
 
     def clean(self):
         super().clean()

@@ -6,7 +6,7 @@ Atualização de saldo e custo médio ocorre exclusivamente aqui, em transação
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from .models import MovimentacaoEstoque, SaldoEstoque
 
@@ -15,7 +15,9 @@ QUANTUM_CUSTO = Decimal('0.0001')
 TIPOS_VALIDOS = {codigo for codigo, _ in MovimentacaoEstoque.TIPO_CHOICES}
 
 
-def _para_decimal(valor, campo: str, *, permitir_zero: bool = True) -> Decimal:
+def _para_decimal(
+    valor, campo: str, *, permitir_zero: bool = True, max_casas: int | None = None
+) -> Decimal:
     if isinstance(valor, bool) or isinstance(valor, float):
         raise ValidationError(
             f'O campo "{campo}" deve usar Decimal (string, int ou Decimal), nunca float.'
@@ -50,7 +52,47 @@ def _para_decimal(valor, campo: str, *, permitir_zero: bool = True) -> Decimal:
         raise ValidationError(f'O campo "{campo}" não pode ser negativo.')
     if not permitir_zero and resultado <= Decimal('0'):
         raise ValidationError(f'O campo "{campo}" deve ser maior que zero.')
+
+    if max_casas is not None:
+        expoente = resultado.normalize().as_tuple().exponent
+        if isinstance(expoente, int) and expoente < -max_casas:
+            raise ValidationError(
+                f'O campo "{campo}" aceita no máximo {max_casas} casas decimais.'
+            )
+        resultado = resultado.quantize(Decimal(10) ** -max_casas)
+
     return resultado
+
+
+def _obter_ou_criar_saldo_travado(empresa, produto, usuario) -> SaldoEstoque:
+    """
+    Obtém SaldoEstoque com select_for_update ou cria com proteção contra corrida
+    na UniqueConstraint(empresa, produto) usando savepoint.
+    """
+    saldo = (
+        SaldoEstoque.objects.para_empresa(empresa)
+        .select_for_update()
+        .filter(produto=produto)
+        .first()
+    )
+    if saldo is not None:
+        return saldo
+    try:
+        with transaction.atomic():
+            return SaldoEstoque.objects.create(
+                empresa=empresa,
+                produto=produto,
+                quantidade_atual=Decimal('0.000'),
+                custo_medio=Decimal('0.0000'),
+                criado_por=usuario,
+                atualizado_por=usuario,
+            )
+    except IntegrityError:
+        return (
+            SaldoEstoque.objects.para_empresa(empresa)
+            .select_for_update()
+            .get(produto=produto)
+        )
 
 
 def _calcular_custo_medio(
@@ -77,7 +119,17 @@ def movimentacao_registrar(
     referencia: str = '',
     usuario=None,
 ) -> MovimentacaoEstoque:
-    """Registra uma movimentação e atualiza saldo/custo médio atomicamente."""
+    """
+    Registra uma movimentação e atualiza saldo/custo médio atomicamente.
+
+    Regras de contrato:
+    - Escala decimal exata: quantidade (máx. 3 casas) e custo_unitario (máx. 4 casas).
+    - Usuario (quando informado) deve pertencer à mesma empresa.
+    - Saldo inativo (ativo=False) é reativado (ativo=True) ao receber movimentação válida,
+      para que estoque movimentado nunca fique invisível nas listagens.
+    - SAIDA e AJUSTE_NEGATIVO ignoram custo_unitario informado e gravam sempre o custo médio vigente (CMV).
+    - AJUSTE_POSITIVO com saldo e custo médio zerados exige custo_unitario > 0.
+    """
     if empresa is None or not empresa.ativo:
         raise ValidationError('Empresa ativa é obrigatória.')
     if produto is None:
@@ -86,12 +138,14 @@ def movimentacao_registrar(
         raise ValidationError('O produto não pertence à empresa informada.')
     if not produto.ativo:
         raise ValidationError('Não é possível movimentar um produto inativo.')
+    if usuario is not None and getattr(usuario, 'empresa_id', None) != empresa.id:
+        raise ValidationError('O usuário informado não pertence à empresa informada.')
 
     tipo_limpo = (tipo or '').strip().upper()
     if tipo_limpo not in TIPOS_VALIDOS:
         raise ValidationError(f'Tipo de movimentação inválido: "{tipo}".')
 
-    qtd = _para_decimal(quantidade, 'quantidade', permitir_zero=False)
+    qtd = _para_decimal(quantidade, 'quantidade', permitir_zero=False, max_casas=3)
     motivo_limpo = (motivo or '').strip()
     referencia_limpa = (referencia or '').strip()
 
@@ -102,23 +156,24 @@ def movimentacao_registrar(
     if custo_unitario is not None and not (
         isinstance(custo_unitario, str) and not custo_unitario.strip()
     ):
-        custo_dec = _para_decimal(custo_unitario, 'custo_unitario', permitir_zero=True)
+        custo_dec = _para_decimal(
+            custo_unitario, 'custo_unitario', permitir_zero=True, max_casas=4
+        )
 
     if tipo_limpo == MovimentacaoEstoque.TIPO_ENTRADA and custo_dec is None:
         raise ValidationError('Custo unitário é obrigatório em entradas.')
 
     with transaction.atomic():
-        saldo = (
-            SaldoEstoque.objects.para_empresa(empresa)
-            .select_for_update()
-            .filter(produto=produto)
-            .first()
-        )
-
         if tipo_limpo in {
             MovimentacaoEstoque.TIPO_SAIDA,
             MovimentacaoEstoque.TIPO_AJUSTE_NEGATIVO,
         }:
+            saldo = (
+                SaldoEstoque.objects.para_empresa(empresa)
+                .select_for_update()
+                .filter(produto=produto)
+                .first()
+            )
             qtd_disponivel = saldo.quantidade_atual if saldo else Decimal('0.000')
             if qtd > qtd_disponivel:
                 raise ValidationError(
@@ -128,20 +183,14 @@ def movimentacao_registrar(
             saldo.quantidade_atual = (qtd_disponivel - qtd).quantize(
                 QUANTUM_QTD, rounding=ROUND_HALF_UP
             )
+            saldo.ativo = True
             saldo.atualizado_por = usuario
-            custo_mov = custo_dec if custo_dec is not None else saldo.custo_medio
+            # SAIDA e AJUSTE_NEGATIVO gravam sempre o custo médio vigente (CMV).
+            custo_mov = saldo.custo_medio
             saldo.save()
 
         elif tipo_limpo == MovimentacaoEstoque.TIPO_ENTRADA:
-            if saldo is None:
-                saldo = SaldoEstoque(
-                    empresa=empresa,
-                    produto=produto,
-                    quantidade_atual=Decimal('0.000'),
-                    custo_medio=Decimal('0.0000'),
-                    criado_por=usuario,
-                    atualizado_por=usuario,
-                )
+            saldo = _obter_ou_criar_saldo_travado(empresa, produto, usuario)
             novo_custo_medio = _calcular_custo_medio(
                 saldo.quantidade_atual,
                 saldo.custo_medio,
@@ -152,20 +201,42 @@ def movimentacao_registrar(
                 QUANTUM_QTD, rounding=ROUND_HALF_UP
             )
             saldo.custo_medio = novo_custo_medio
+            saldo.ativo = True
             saldo.atualizado_por = usuario
             custo_mov = custo_dec
             saldo.save()
 
         else:  # AJUSTE_POSITIVO
-            if saldo is None:
-                saldo = SaldoEstoque(
-                    empresa=empresa,
-                    produto=produto,
-                    quantidade_atual=Decimal('0.000'),
-                    custo_medio=Decimal('0.0000'),
-                    criado_por=usuario,
-                    atualizado_por=usuario,
+            saldo = (
+                SaldoEstoque.objects.para_empresa(empresa)
+                .select_for_update()
+                .filter(produto=produto)
+                .first()
+            )
+            qtd_atual = saldo.quantidade_atual if saldo else Decimal('0.000')
+            custo_atual = saldo.custo_medio if saldo else Decimal('0.0000')
+            if (
+                qtd_atual == Decimal('0.000')
+                and custo_atual == Decimal('0.0000')
+                and (custo_dec is None or custo_dec <= Decimal('0.0000'))
+            ):
+                raise ValidationError(
+                    'Custo unitário maior que zero é obrigatório em ajuste positivo '
+                    'quando não há saldo nem custo médio vigente.'
                 )
+
+            if saldo is None:
+                saldo = _obter_ou_criar_saldo_travado(empresa, produto, usuario)
+                if (
+                    saldo.quantidade_atual == Decimal('0.000')
+                    and saldo.custo_medio == Decimal('0.0000')
+                    and (custo_dec is None or custo_dec <= Decimal('0.0000'))
+                ):
+                    raise ValidationError(
+                        'Custo unitário maior que zero é obrigatório em ajuste positivo '
+                        'quando não há saldo nem custo médio vigente.'
+                    )
+
             if custo_dec is not None:
                 saldo.custo_medio = _calcular_custo_medio(
                     saldo.quantidade_atual,
@@ -179,6 +250,7 @@ def movimentacao_registrar(
             saldo.quantidade_atual = (saldo.quantidade_atual + qtd).quantize(
                 QUANTUM_QTD, rounding=ROUND_HALF_UP
             )
+            saldo.ativo = True
             saldo.atualizado_por = usuario
             saldo.save()
 

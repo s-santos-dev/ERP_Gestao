@@ -29,7 +29,10 @@ class MovimentacaoEstoqueForm(forms.Form):
         min_value=Decimal('0.0000'),
         required=False,
         label='Custo Unitário',
-        help_text='Obrigatório em entradas. Em saídas, se vazio, usa o custo médio atual.',
+        help_text=(
+            'Obrigatório em entradas e em ajuste positivo sem saldo/custo médio vigente. '
+            'Em saídas e ajustes negativos é ignorado e usa o custo médio atual.'
+        ),
     )
     referencia = forms.CharField(
         max_length=100,
